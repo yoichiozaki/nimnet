@@ -79,7 +79,7 @@ jobs:
       - name: Run research algorithms example
         run: nim c -r --threads:on --hints:off -p:src --nimcache:build/nimcache/research_algorithms -o:build/research_algorithms examples/research_algorithms.nim
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
