@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.nim == 'stable' && format('test ({0})', matrix.os) || format('test ({0}, Nim {1})', matrix.os, matrix.nim) }}
@@ -79,20 +83,6 @@ jobs:
       - name: Run research algorithms example
         run: nim c -r --threads:on --hints:off -p:src --nimcache:build/nimcache/research_algorithms -o:build/research_algorithms examples/research_algorithms.nim
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-
-      - name: Test benchmark and coverage tooling
-        run: python -m unittest discover -s tests -p test_tooling.py -v
-
-      - name: Check committed benchmark charts
-        run: python benchmarks/render_charts.py --check
-
-      - name: Build API documentation without diagnostics
-        if: matrix.os == 'ubuntu-latest' && matrix.nim == 'stable'
-        run: nimble docs
-
   visualizer:
     name: visualizer (node --test)
     runs-on: ubuntu-latest
@@ -105,3 +95,38 @@ jobs:
 
       - name: Test interactive algorithm visualizer
         run: node --test docs/visualizer/tests/*.test.mjs
+
+  quality:
+    name: tooling and API docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache choosenim and nimble
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.choosenim
+            ~/.nimble
+          key: ${{ runner.os }}-${{ runner.arch }}-nim-stable-${{ hashFiles('nimnet.nimble') }}
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: stable
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Nim dependencies
+        run: nimble install -y
+
+      - name: Test benchmark and coverage tooling
+        run: python -m unittest discover -s tests -p test_tooling.py -v
+
+      - name: Check committed benchmark charts
+        run: python benchmarks/render_charts.py --check
+
+      - name: Build API documentation without diagnostics
+        run: nimble docs
