@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Graph Algorithm Visualizer — NimNet</title>
+  <meta name="description" content="Interactive, step-by-step visualizations of graph algorithms — BFS, DFS, Dijkstra, A*, Bellman-Ford, MSTs, SCCs, max-flow, matching, colouring, k-cores, PageRank and community detection — with pseudocode, data structures and NimNet code export.">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M8 9L24 9L16 24Z' stroke='%237253ed' stroke-width='2.5' fill='none'/%3E%3Ccircle cx='8' cy='9' r='4.5' fill='%23E69F00'/%3E%3Ccircle cx='24' cy='9' r='4.5' fill='%2356B4E9'/%3E%3Ccircle cx='16' cy='24' r='4.5' fill='%23009E73'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    try {
+      var savedTheme = localStorage.getItem('nimnet-visualizer:theme');
+      if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.setAttribute('data-theme', savedTheme);
+    } catch (e) { /* storage unavailable */ }
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#canvas" data-i18n="skip">Skip to the canvas</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <a class="brand-home" href="../" data-i18n-title="docsHome" title="Docs home">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M8 9L24 9L16 24Z"/><circle cx="8" cy="9" r="4.5" class="l1"/><circle cx="24" cy="9" r="4.5" class="l2"/><circle cx="16" cy="24" r="4.5" class="l3"/></svg>
+        <span>NimNet</span>
+      </a>
+      <h1 data-i18n="title">Graph Algorithm Visualizer</h1>
+    </div>
+    <nav class="topnav" data-i18n-aria="siteNav" aria-label="Site">
+      <a href="../" data-i18n="docsHome">Docs home</a>
+      <a href="../api/nimnet.html" data-i18n="apiDocs">API reference</a>
+    </nav>
+    <div class="top-actions">
+      <button type="button" id="btn-export" class="btn"><span aria-hidden="true">⟨/⟩</span> <span data-i18n="exportCode">Export as NimNet code</span></button>
+      <button type="button" id="btn-share" class="btn"><span aria-hidden="true">🔗</span> <span data-i18n="share">Share link</span></button>
+      <button type="button" id="btn-compare" class="btn"><span aria-hidden="true">⚖</span> <span data-i18n="compare">Compare</span></button>
+      <button type="button" id="btn-help" class="btn icon" data-i18n-aria="help" data-i18n-title="help" aria-label="Help &amp; shortcuts" title="Help &amp; shortcuts">?</button>
+      <button type="button" id="btn-lang" class="btn" data-i18n="langToggle" data-i18n-aria="langToggleLabel" aria-label="Switch language to Japanese">日本語</button>
+      <button type="button" id="btn-theme" class="btn icon" aria-label="Light theme" title="Light theme"><span aria-hidden="true" id="theme-icon">☀</span></button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="panel panel-left" aria-labelledby="h-algorithms">
+      <section class="card">
+        <h2 id="h-algorithms" data-i18n="algorithms">Algorithms</h2>
+        <nav id="algo-list" class="algo-list" aria-labelledby="h-algorithms"></nav>
+      </section>
+
+      <section class="card algo-info" id="algo-info" aria-labelledby="algo-title"></section>
+
+      <section class="card" aria-labelledby="h-params">
+        <h2 id="h-params" data-i18n="parameters">Parameters</h2>
+        <div class="field" id="field-source">
+          <label for="sel-source" data-i18n="source">Source</label>
+          <select id="sel-source"></select>
+        </div>
+        <div class="field" id="field-target">
+          <label for="sel-target" data-i18n="target">Target</label>
+          <select id="sel-target"></select>
+        </div>
+        <div id="algo-options" class="options"></div>
+        <button type="button" id="btn-load-example" class="btn wide" data-i18n="loadExample">Load example graph</button>
+      </section>
+
+      <section class="card" aria-labelledby="h-graph">
+        <h2 id="h-graph" data-i18n="graph">Graph</h2>
+        <div class="field">
+          <label for="sel-preset" data-i18n="preset">Preset</label>
+          <div class="inline">
+            <select id="sel-preset"></select>
+            <button type="button" id="btn-load-preset" class="btn" data-i18n="load">Load</button>
+          </div>
+        </div>
+        <div id="preset-params" class="options"></div>
+        <div class="toggles">
+          <label class="check"><input type="checkbox" id="chk-directed"> <span data-i18n="directed">Directed</span></label>
+          <label class="check"><input type="checkbox" id="chk-weighted"> <span data-i18n="weighted">Weighted</span></label>
+        </div>
+        <div class="field">
+          <label for="sel-layout" data-i18n="layout">Layout</label>
+          <div class="inline">
+            <select id="sel-layout">
+              <option value="force" data-i18n="layoutForce">Force-directed</option>
+              <option value="circular" data-i18n="layoutCircular">Circular</option>
+              <option value="grid" data-i18n="layoutGrid">Grid</option>
+              <option value="layered" data-i18n="layoutLayered">Layered (DAG)</option>
+              <option value="bipartite" data-i18n="layoutBipartite">Bipartite</option>
+            </select>
+            <button type="button" id="btn-layout" class="btn" data-i18n="applyLayout">Apply</button>
+          </div>
+        </div>
+        <form id="form-edge" class="field edge-form">
+          <span class="label" id="lbl-add-edge" data-i18n="addEdge">Add edge</span>
+          <div class="inline">
+            <select id="edge-u" data-i18n-aria="edgeFrom" aria-label="From"></select>
+            <span aria-hidden="true" id="edge-arrow">→</span>
+            <select id="edge-v" data-i18n-aria="edgeTo" aria-label="To"></select>
+            <input id="edge-w" type="number" step="any" value="1" data-i18n-aria="weightPrompt" aria-label="Weight / capacity">
+            <button type="submit" class="btn" data-i18n-aria="addEdge" aria-label="Add edge">+</button>
+          </div>
+        </form>
+        <div class="btn-row">
+          <button type="button" id="btn-undo" class="btn" data-i18n="undo">Undo</button>
+          <button type="button" id="btn-redo" class="btn" data-i18n="redo">Redo</button>
+          <button type="button" id="btn-clear" class="btn danger" data-i18n="clearGraph">Clear</button>
+        </div>
+        <p id="graph-stats" class="muted"></p>
+      </section>
+    </aside>
+
+    <main class="stage" id="main">
+      <div class="toolbar" role="toolbar" data-i18n-aria="modeLabel" aria-label="Editing mode">
+        <div class="seg" role="group" data-i18n-aria="modeLabel" aria-label="Editing mode">
+          <button type="button" class="seg-btn" data-mode="select" aria-pressed="true"><span aria-hidden="true">✥</span> <span data-i18n="modeSelect">Move / add</span></button>
+          <button type="button" class="seg-btn" data-mode="edge" aria-pressed="false"><span aria-hidden="true">⟋</span> <span data-i18n="modeEdge">Add edges</span></button>
+          <button type="button" class="seg-btn" data-mode="delete" aria-pressed="false"><span aria-hidden="true">✕</span> <span data-i18n="modeDelete">Delete</span></button>
+        </div>
+        <span id="status" class="status" aria-live="polite"></span>
+        <label class="check residual-toggle" id="residual-toggle" hidden data-i18n-title="residualHint" title="Show the residual network instead of the flow network">
+          <input type="checkbox" id="chk-residual"> <span data-i18n="residual">Residual graph</span>
+        </label>
+        <div class="zoom">
+          <button type="button" id="btn-zoom-out" class="btn icon" data-i18n-aria="zoomOut" data-i18n-title="zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+          <button type="button" id="btn-zoom-in" class="btn icon" data-i18n-aria="zoomIn" data-i18n-title="zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+          <button type="button" id="btn-fit" class="btn icon" data-i18n-aria="fit" data-i18n-title="fit" aria-label="Fit to view" title="Fit to view">⤢</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap" id="canvas-wrap">
+        <svg id="canvas" tabindex="0" role="application" data-i18n-aria="canvasLabel" aria-label="Graph canvas" aria-describedby="edit-hint"></svg>
+        <div id="notice" class="notice" role="status" hidden></div>
+        <p id="edit-hint" class="edit-hint" data-i18n="editHint">Click: add node · Drag: move · Shift+drag: add edge</p>
+      </div>
+
+      <div id="metrics" class="metrics" data-i18n-aria="metrics" aria-label="Counters" role="group"></div>
+
+      <div id="narration" class="narration" aria-live="polite">
+        <span id="narration-step" class="narration-step"></span>
+        <p id="narration-text" class="narration-text"></p>
+      </div>
+
+      <div class="player" role="group" data-i18n-aria="scrubber" aria-label="Timeline">
+        <div class="player-buttons">
+          <button type="button" id="btn-first" class="btn icon" data-i18n-aria="first" data-i18n-title="first" aria-label="First step" title="First step">⏮</button>
+          <button type="button" id="btn-prev" class="btn icon" data-i18n-aria="prev" data-i18n-title="prev" aria-label="Previous step" title="Previous step">◀</button>
+          <button type="button" id="btn-play" class="btn icon play" aria-label="Play" title="Play"><span id="play-icon" aria-hidden="true">▶</span></button>
+          <button type="button" id="btn-next" class="btn icon" data-i18n-aria="next" data-i18n-title="next" aria-label="Next step" title="Next step">▶</button>
+          <button type="button" id="btn-last" class="btn icon" data-i18n-aria="last" data-i18n-title="last" aria-label="Last step" title="Last step">⏭</button>
+        </div>
+        <input type="range" id="scrubber" class="scrubber" min="0" max="0" value="0" step="1" data-i18n-aria="scrubber" aria-label="Timeline">
+        <span id="step-count" class="step-count">0 / 0</span>
+        <label class="speed">
+          <span data-i18n="speed">Speed</span>
+          <input type="range" id="speed" min="0" max="10" step="1" value="4" aria-describedby="speed-value">
+          <output id="speed-value" for="speed"></output>
+        </label>
+      </div>
+
+      <section class="legend-wrap" aria-labelledby="h-legend">
+        <h2 id="h-legend" class="visually-hidden" data-i18n="legend">Legend</h2>
+        <ul id="legend" class="legend"></ul>
+      </section>
+    </main>
+
+    <aside class="panel panel-right" data-i18n-aria="algoState" aria-label="Algorithm state">
+      <section class="card" aria-labelledby="h-pseudo">
+        <h2 id="h-pseudo" data-i18n="pseudocode">Pseudocode</h2>
+        <div class="pseudo-box"><ol id="pseudocode" class="pseudocode" start="1"></ol></div>
+      </section>
+      <section class="card" aria-labelledby="h-ds">
+        <h2 id="h-ds" data-i18n="dataStructures">Data structures</h2>
+        <div id="ds" class="ds-list"></div>
+      </section>
+      <section class="card" aria-labelledby="h-log">
+        <h2 id="h-log" data-i18n="log">Step log</h2>
+        <ol id="log" class="log"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <noscript><p class="noscript">This visualizer needs JavaScript (ES modules). / このビジュアライザには JavaScript（ES モジュール）が必要です。</p></noscript>
+
+  <!-- Floating editors -->
+  <form id="pop" class="popover" hidden>
+    <label id="pop-label" for="pop-input"></label>
+    <input id="pop-input" type="number" step="any" autocomplete="off">
+    <div class="btn-row">
+      <button type="submit" id="pop-ok" class="btn primary" data-i18n="ok">OK</button>
+      <button type="button" id="pop-extra" class="btn danger"></button>
+      <button type="button" id="pop-cancel" class="btn" data-i18n="cancel">Cancel</button>
+    </div>
+  </form>
+
+  <div id="ctx" class="ctx-menu" role="menu" hidden>
+    <button type="button" role="menuitem" data-act="source" data-i18n="setSource">Set as source</button>
+    <button type="button" role="menuitem" data-act="target" data-i18n="setTarget">Set as target</button>
+    <button type="button" role="menuitem" data-act="rename" data-i18n="renameNode">Rename…</button>
+    <button type="button" role="menuitem" data-act="delete" class="danger" data-i18n="deleteNode">Delete node</button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Dialogs -->
+  <dialog id="dlg-export" aria-labelledby="dlg-export-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-export-title" data-i18n="exportTitle">NimNet code for this graph</h2>
+      <p class="muted" data-i18n="exportIntro"></p>
+      <textarea id="export-code" class="code" readonly rows="18" spellcheck="false" data-i18n-aria="exportTitle" aria-label="NimNet code"></textarea>
+      <div class="btn-row end">
+        <button type="button" id="btn-copy" class="btn primary" data-i18n="copy">Copy</button>
+        <button type="submit" class="btn" data-i18n="close">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-help" aria-labelledby="dlg-help-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-help-title" data-i18n="helpTitle">How to use the visualizer</h2>
+      <p data-i18n="helpIntro"></p>
+      <h3 data-i18n="helpEditing">Editing the graph</h3>
+      <ul id="help-edit"></ul>
+      <h3 data-i18n="helpPlayer">Player shortcuts</h3>
+      <table class="keys"><tbody id="help-keys"></tbody></table>
+      <div class="btn-row end"><button type="submit" class="btn" data-i18n="close">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-compare" class="wide" aria-labelledby="dlg-compare-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-compare-title" data-i18n="compareTitle">Compare shortest-path searches</h2>
+      <p class="muted" data-i18n="compareIntro"></p>
+      <div class="table-scroll">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th scope="col" data-i18n="compareAlgo">Algorithm</th>
+              <th scope="col" data-i18n="compareSettled">Settled nodes</th>
+              <th scope="col" data-i18n="compareHops">Path edges</th>
+              <th scope="col" data-i18n="compareDist">Distance</th>
+              <th scope="col" data-i18n="compareSteps">Steps</th>
+            </tr>
+          </thead>
+          <tbody id="compare-body"></tbody>
+        </table>
+      </div>
+      <div id="compare-thumbs" class="compare-thumbs"></div>
+      <div class="btn-row end"><button type="submit" class="btn" data-i18n="close">Close</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

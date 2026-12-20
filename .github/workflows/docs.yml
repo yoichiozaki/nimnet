@@ -38,6 +38,14 @@ jobs:
       - name: Generate API docs from source
         run: python tools/build_docs.py --outdir docs/api
 
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+
+      - name: Test interactive algorithm visualizer
+        run: node --test docs/visualizer/tests/*.test.mjs
+
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:

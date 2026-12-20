@@ -18,3 +18,5 @@ exclude:
   - Gemfile
   - Gemfile.lock
   - .gitignore
+  - visualizer/tests/
+  - visualizer/README.md
