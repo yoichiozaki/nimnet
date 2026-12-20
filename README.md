@@ -16,7 +16,7 @@ A comprehensive network science library for [Nim](https://nim-lang.org/), inspir
 - **Graph views**: Lazy subgraph views (`GraphView`, `DiGraphView`) — zero-copy, read-only
 - **CompactGraph**: Cache-friendly CSR (Compressed Sparse Row) representation
 - **StaticGraph**: Compile-time graph construction templates
-- **61 Algorithm modules**: BFS/DFS traversal, shortest paths (Dijkstra, Bellman-Ford, A*, Floyd-Warshall, Johnson's), centrality (degree, closeness, PageRank, eigenvector, Katz, HITS), connected/strongly connected components, clustering coefficients, community detection (greedy modularity, Louvain, Leiden), MST (Kruskal, Prim), max flow (Edmonds-Karp), topological sort, transitive closure/reduction, graph isomorphism (VF2), planarity testing, TSP heuristics, min-cost flow, tree decomposition, k-core decomposition, clique enumeration, graph coloring, bipartite matching, Eulerian/Hamiltonian paths, link prediction, bridges & articulation points, ego graphs, distance measures, simple paths, efficiency, rich-club coefficient, Wiener index, cycle basis, matching, graph products, small-world metrics, graph hashing (WL), similarity (SimRank, graph edit distance), spectral analysis, triads, voronoi, LCA, layout (spring, circular, shell), minors, cuts, parallel algorithms, approximation, chordal graph analysis, communicability, d-separation, isolates, network flow, node classification, polynomials, structural holes, tournaments, edge swaps
+- **71 Algorithm modules**: BFS/DFS traversal, shortest paths (Dijkstra, bidirectional Dijkstra, Bellman-Ford, A*, Floyd-Warshall, Johnson's, BMSSP), centrality (degree, closeness, PageRank, eigenvector, Katz, HITS), connected/strongly connected components, clustering coefficients, community detection (greedy modularity, Louvain, Leiden, Infomap, label propagation, clique percolation), MST (Kruskal, Prim), optimum branchings, max flow (push-relabel, Dinitz, Boykov-Kolmogorov, Edmonds-Karp), Gomory-Hu trees, topological sort, transitive closure/reduction, graph isomorphism (VF2++), linear-time planarity testing with embeddings, TSP (Christofides, Held-Karp, local search), min-cost flow, linear assignment, tree decomposition and exact treewidth, k-core and k-truss decomposition, densest subgraph, clique enumeration, exact and heuristic graph coloring, feedback arc sets, Steiner trees, local clustering, random walks (DeepWalk, node2vec), approximate centrality, HyperANF, bipartite matching, Eulerian/Hamiltonian paths, link prediction, bridges & articulation points, ego graphs, distance measures, simple paths, efficiency, rich-club coefficient, Wiener index, cycle basis, matching, graph products, small-world metrics, graph hashing (WL), similarity (SimRank, graph edit distance), spectral analysis, triads, voronoi, LCA, layout (spring, circular, shell), minors, cuts, parallel algorithms, approximation, chordal graph analysis, communicability, d-separation, isolates, network flow, node classification, polynomials, structural holes, tournaments, edge swaps
 - **21 Generator modules**: Classic graphs (complete, cycle, path, star, wheel, grid, barbell, lollipop, ladder, etc.), random graphs (Erdős-Rényi, Barabási-Albert, Watts-Strogatz, random regular, stochastic block model), small/famous graphs (Petersen, karate club), tree generators, line graph, lattice (grid2d, triangular, hypercube), geometric graphs (random geometric, Waxman), community generators (caveman, planted partition), degree sequence generators (configuration model, Havel-Hakimi), directed graph generators (GN, GNR, GNC, random k-out), duplication-divergence, internet topology (Barabási-Albert forest), intersection graphs, joint degree graphs, Mycielski graphs, Harary graphs, stochastic graphs, non-isomorphic trees, triad generators, expander graphs, miscellaneous generators
 - **13 I/O formats**: Edge list, adjacency list, multiline adjacency list, JSON graph, DOT/Graphviz, GML, GraphML, GEXF, Graph6, Pajek, LEDA, network text (tree display), SVG export
 - **Operators**: Union, complement, intersection, difference, node relabeling, directed ↔ undirected conversion
@@ -27,6 +27,12 @@ Version **1.1.0** includes exact cardinality matching, Hopcroft-Karp, sparse ran
 undirected sparse all-pairs paths, directed loaders, PageRank probability
 conservation and meaningful Louvain resolution. The
 [improvement backlog](docs/backlog.md) records the implementation and acceptance evidence.
+
+The unreleased research-driven update adds 10 algorithm modules and replaces
+many algorithms with exact or faster ones: linear-time planarity, VF2++, exact
+blossom matching, real Leiden, push-relabel max-flow, BMSSP and more. See the
+[algorithm catalog](https://yoichiozaki.github.io/nimnet/algorithms) and the
+[interactive algorithm visualizer](https://yoichiozaki.github.io/nimnet/visualizer/).
 
 ## Installation
 
@@ -101,40 +107,48 @@ let loaded = readGml("my_graph.gml")
 | Category | Module | Algorithms |
 |----------|--------|-----------|
 | Traversal | `traversal` | BFS, DFS (edges, tree, layers, preorder, postorder) |
-| Shortest Paths | `shortest_paths` | Dijkstra, Bellman-Ford, A*, unweighted BFS |
+| Shortest Paths | `shortest_paths` | Dijkstra, bidirectional and multi-source Dijkstra, Bellman-Ford, A*, unweighted BFS |
+| BMSSP | `bmssp` | Duan et al. (STOC 2025) sorting-barrier SSSP, O(m log^(2/3) n) |
 | All-Pairs Shortest | `all_pairs_shortest` | Floyd-Warshall, sparse Johnson/Dijkstra distances for Graph and DiGraph |
 | Components | `components` | Connected, strongly connected (Tarjan), weakly connected, condensation |
-| Centrality | `centrality` | Degree, closeness, PageRank, eigenvector, Katz, HITS |
+| Centrality | `centrality` | Degree, closeness, betweenness, PageRank, eigenvector, Katz, HITS |
+| Approximate Centrality | `approx_centrality` | Brandes-Pich, Riondato-Kornaropoulos betweenness, Eppstein-Wang closeness |
 | Clustering | `clustering` | Clustering coefficient, transitivity, triangles |
-| Community | `community`, `louvain` | Incremental greedy modularity, Louvain method |
+| Community | `community`, `louvain` | Incremental greedy modularity, Louvain, asynchronous/fast label propagation, k-clique communities |
+| Infomap | `infomap` | Map equation, Infomap community detection |
 | MST | `mst` | Kruskal, Prim |
+| Branchings | `branchings` | Edmonds/Tarjan maximum/minimum branchings and spanning arborescences |
+| Feedback Arc Set | `feedback_arc_set` | Eades-Lin-Smyth heuristic, exact minimum feedback arc set |
 | DAG | `dag` | Topological sort, cycle detection, ancestors, descendants, transitive closure/reduction |
-| Flow | `flow` | Edmonds-Karp max flow, minimum cut |
+| Flow | `flow` | Push-relabel, Dinitz, Boykov-Kolmogorov and Edmonds-Karp max flow, minimum cut, Gusfield Gomory-Hu tree |
 | Min-Cost Flow | `min_cost_flow` | Successive shortest path |
 | Connectivity | `connectivity` | Node/edge connectivity, resilience |
-| Isomorphism | `isomorphism` | VF2 graph isomorphism |
-| Planarity | `planarity` | Euler's formula + K5/K3,3 subgraph detection |
-| TSP | `tsp` | Nearest neighbor, greedy, 2-opt |
-| Tree Decomposition | `tree_decomposition` | Treewidth upper bound |
+| Isomorphism | `isomorphism` | VF2++ isomorphism, induced subgraph isomorphism and monomorphism |
+| Planarity | `planarity` | Linear-time Left-Right planarity test, planar embeddings, Kuratowski certificates |
+| TSP | `tsp` | Nearest neighbor, greedy, 2-opt, Or-opt, Christofides, Held-Karp, simulated annealing, threshold accepting |
+| Assignment | `assignment` | Linear sum assignment (Jonker-Volgenant), minimum-weight full bipartite matching |
+| Tree Decomposition | `tree_decomposition` | Min-degree/min-fill-in heuristics, exact treewidth, decomposition validation |
 | Properties | `properties` | isTree, isForest, isRegular, isComplete, girth |
 | Link Prediction | `link_prediction` | Common neighbors, Jaccard, Adamic-Adar |
-| k-Core | `core` | Core decomposition, k-core, k-shell |
+| k-Core | `core` | Core decomposition, k-core, k-shell, k-truss decomposition, onion layers |
+| Densest Subgraph | `densest` | Charikar peeling, Greedy++, FISTA, exact |
 | Statistics | `stats` | Degree histogram, assortativity |
-| Cliques | `clique` | Bron-Kerbosch, clique number |
+| Cliques | `clique` | Tomita-pivoted Bron-Kerbosch, branch-and-bound maximum (weight) clique |
 | Independent Set | `independent_set` | Maximum independent set, vertex cover |
 | Dominating Set | `dominating` | Minimum dominating set |
-| Coloring | `coloring` | Greedy coloring (largest-first, DSATUR) |
+| Coloring | `coloring` | Greedy strategies (DSatur, smallest-last, independent set, ...), exact coloring |
 | Bipartite | `bipartite` | Bipartiteness, Hopcroft-Karp matching, explicit partitions, minimum vertex cover |
 | Euler | `euler` | Eulerian circuits/paths, Hamiltonian detection |
 | Bridges | `bridges` | Bridges (cut edges), articulation points, biconnected components |
 | Ego Graph | `ego` | Ego graph extraction (k-hop neighborhood subgraph) |
-| Distance Measures | `distance_measures` | Diameter, radius, center, periphery, eccentricity, barycenter |
+| Distance Measures | `distance_measures` | BoundingDiameters/iFUB diameter, radius, center, periphery, eccentricity, barycenter |
+| HyperANF | `hyperanf` | Approximate neighbourhood function, effective diameter, average distance |
 | Simple Paths | `simple_paths` | All simple paths enumeration |
 | Efficiency | `efficiency` | Global efficiency, local efficiency |
 | Rich Club | `richclub` | Rich-club coefficient |
 | Wiener Index | `wiener` | Wiener index |
-| Cycles | `cycles` | Cycle basis, simple cycles (directed) |
-| Matching | `matching` | Exact maximum-cardinality matching and minimum edge cover; greedy weighted matching |
+| Cycles | `cycles` | Cycle basis, minimum cycle basis (de Pina), simple cycles (directed) |
+| Matching | `matching` | Exact maximum-cardinality and maximum-weight (blossom) matching, minimum edge cover; greedy weighted matching |
 | Graph Products | `graph_products` | Cartesian, tensor, strong, lexicographic product |
 | Small-World | `smallworld` | Small-world sigma (σ) and omega (ω) coefficients |
 | Graph Hashing | `graph_hashing` | Weisfeiler-Lehman graph/subgraph hashes |
@@ -143,16 +157,18 @@ let loaded = readGml("my_graph.gml")
 | Triads | `triads` | Triad census, triadic closure |
 | Voronoi | `voronoi` | Voronoi partitions on graphs |
 | LCA | `lca` | Lowest common ancestor in DAGs |
-| Layout | `layout` | Spring (Fruchterman-Reingold), circular, shell, random, spectral layout |
+| Layout | `layout` | Spring (Fruchterman-Reingold), circular, shell, random, spectral, planar layout |
 | Minors | `minors` | Edge contraction, graph minors |
 | Cuts | `cuts` | Cut size, conductance, normalized cut, edge expansion, node boundary |
 | Parallel | `parallel` | Parallel PageRank, betweenness, closeness, clustering, Johnson's (malebolgia) |
-| Approximation | `approximation` | Approximate vertex cover, independent set, clique, dominating set, TSP, coloring, min-cut |
-| Chordal | `chordal` | Chordality testing, perfect elimination ordering, chordal completion |
+| Approximation | `approximation` | Approximate vertex cover, independent set, clique, dominating set, TSP, coloring, min-cut, Steiner tree (Mehlhorn, Kou) |
+| Chordal | `chordal` | Linear-time chordality (LexBFS, MCS), maximal cliques, minimal triangulation |
 | Communicability | `communicability` | Communicability, communicability betweenness |
 | d-Separation | `d_separation` | d-separation testing on DAGs, Markov blanket |
 | Isolates | `isolates` | Isolate detection and removal |
-| Leiden | `leiden` | Leiden community detection algorithm |
+| Leiden | `leiden` | Leiden algorithm (modularity or CPM) |
+| Local Clustering | `local_clustering` | Push-based personalized/heat-kernel PageRank, sweep cut, PageRank-Nibble |
+| Random Walks | `random_walks` | Alias sampling, DeepWalk and node2vec walks, random walk with restart |
 | Misc | `misc` | Graph complement, reciprocity, max weight clique |
 | Network Flow | `network_flow` | Network simplex, min-cost max-flow |
 | Node Classification | `node_classification` | Label propagation node classification |
