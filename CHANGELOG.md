@@ -122,6 +122,10 @@ below and the [migration notes](docs/getting-started.md#upgrading-from-1x).
   - `chordalGraphCliques` raises `NimNetError` for non-chordal graphs.
   - Isomorphism checks now require self-loops to match.
   - `planarLayout` raises `NimNetUnfeasible` for non-planar graphs.
+- CI runs Python tooling tests, chart checks and API docs once in a separate
+  job instead of in every Nim matrix job. Coverage only runs when source,
+  tests, Nimble config or coverage tooling change, and new pushes cancel
+  superseded CI and coverage runs.
 
 ### Fixed
 - `approxAverageClusteringCoefficient` now compiles and uses the local
