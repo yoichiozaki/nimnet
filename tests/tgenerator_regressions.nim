@@ -41,6 +41,49 @@ proc legacyErdosRenyiGraph(n: int, p: float, seed: int64): Graph[int] =
       if rng.rand(1.0) < p:
         result.addEdge(i, j)
 
+suite "Structured random graphs":
+  test "shell probabilities control inter-shell edges independently of internal edges":
+    let g = randomShellGraph([(4, 2, 0.0), (3, 0, 1.0), (2, 0, 0.0)], seed = 42)
+    checkSimpleGraph(g, 9)
+    check g.numberOfEdges() == 14
+    for u in 0 ..< 4:
+      for v in 4 ..< 7:
+        check g.hasEdge(u, v)
+    check g.degree(7) == 0 and g.degree(8) == 0
+
+  test "one universally shared object makes a complete intersection graph":
+    let empty = generalRandomIntersectionGraph(8, 2, [0.0, 0.0], seed = 42)
+    let complete = generalRandomIntersectionGraph(8, 2, [0.0, 1.0], seed = 42)
+    checkSimpleGraph(empty, 8)
+    checkSimpleGraph(complete, 8)
+    check empty.numberOfEdges() == 0
+    check complete.numberOfEdges() == 28
+
+  test "distance and weight filters each restrict geometric edges":
+    let all = thresholdedRandomGeometricGraph(10, 2.0, 0.0, seed = 42)
+    check all.numberOfEdges() == 45
+    check thresholdedRandomGeometricGraph(10, 0.0, 0.0, seed = 42).numberOfEdges() == 0
+    check thresholdedRandomGeometricGraph(10, 2.0, 3.0, seed = 42).numberOfEdges() == 0
+    let soft = geometricSoftConfigurationGraph(10, seed = 42)
+    checkSimpleGraph(soft, 10)
+    check edgeSet(soft) == edgeSet(geometricSoftConfigurationGraph(10, seed = 42))
+
+  test "degree generators distinguish impossible sequences from isolated nodes":
+    check not isGraphical([3, 3, 1, 1])
+    expect NimNetError:
+      discard havelHakimiGraph([3, 3, 1, 1])
+    expect NimNetError:
+      discard degreeSequenceTree([0, 2, 2])
+    expect NimNetError:
+      discard degreeSequenceTree([2, 2, 2])
+    expect NimNetError:
+      discard expectedDegreeGraph([1.0, -1.0])
+    let degrees = [0, 2, 1, 2, 1]
+    let g = havelHakimiGraph(degrees)
+    checkSimpleGraph(g, degrees.len)
+    for node, degree in degrees:
+      check g.degree(node) == degree
+
 suite "Gnp generator regressions":
   test "dense generator preserves the legacy seeded edge sequence":
     for seed in [-17'i64, 1, 42, 987654321]:

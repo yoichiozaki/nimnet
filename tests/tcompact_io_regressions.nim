@@ -1,6 +1,6 @@
 import std/[unittest, os, json, strutils, tables, sets, hashes, xmlparser]
 import nimnet/[types, graph, digraph, compact, datasets]
-import nimnet/io/[edgelist, gexf]
+import nimnet/io/[edgelist, gexf, graph6, json_graph]
 
 var fixtureNumber = 0
 
@@ -235,6 +235,91 @@ suite "Compact graph self-loop regressions":
       checkCompactRoundtrip(g)
 
 suite "Dataset direction and parsing regressions":
+  test "SNAP skips headers and distinguishes reciprocal from one-way edges":
+    withFixture("  # FromNodeId\tToNodeId\n\n10\t20\n20 10\n20\t30\n20 30\n"):
+      let g = loadSNAP(filename)
+      let dg = loadSNAPDigraph(filename)
+      check g.numberOfEdges() == 2
+      check g.hasEdge(30, 20)
+      check dg.numberOfEdges() == 3
+      check dg.hasEdge(10, 20) and dg.hasEdge(20, 10)
+      check dg.hasEdge(20, 30) and not dg.hasEdge(30, 20)
+
+  test "dataset readers distinguish malformed node IDs from missing files":
+    withFixture("1 invalid\n"):
+      expect ValueError:
+        discard loadSNAP(filename)
+      expect ValueError:
+        discard loadSNAPDigraph(filename)
+      expect ValueError:
+        discard loadMatrixMarket(filename)
+      removeFile(filename)
+      expect IOError:
+        discard loadSNAP(filename)
+      expect IOError:
+        discard loadSNAPDigraph(filename)
+      expect IOError:
+        discard loadMatrixMarket(filename)
+
+  test "Matrix Market preserves isolated rows, ignores the diagonal and reads real weights":
+    withFixture("""%%MatrixMarket matrix coordinate real symmetric
+% one-based lower triangle
+
+4 4 3
+1 1 7
+2 1 -2.5
+3 2 1e-2
+"""):
+      let g = loadMatrixMarket(filename)
+      check g.numberOfNodes() == 4
+      check g.degree(4) == 0
+      check g.numberOfEdges() == 2
+      check not g.hasEdge(1, 1)
+      check g[1, 2].weight == -2.5
+      check g[2, 3].weight == 0.01
+    withFixture("%%MatrixMarket matrix coordinate pattern general\n2 4 1\n1 4\n"):
+      let g = loadMatrixMarket(filename)
+      check g.numberOfNodes() == 4
+      check g.numberOfEdges() == 1
+      check g[1, 4].weight == 1.0
+
+  test "node-link JSON retains nested node data and converts typed edge attributes":
+    withFixture("""{
+      "graph": {"name":"stations"},
+      "nodes": [{"id":"A","info":{"zones":[1,2]}},{"id":"B"},{"id":"remote"}],
+      "links": [{"source":"A","target":"B","weight":2.5,"trips":3,
+                 "open":true,"line":"green","stops":["X","Y"]}]
+    }"""):
+      let g = readJsonGraph(filename)
+      check g.name == "stations"
+      check g.degree("remote") == 0
+      check g.getNodeAttr("A")["info"]["zones"] == %*[1, 2]
+      let edge = g["A", "B"]
+      check edge.weight == 2.5
+      check edge["trips"] == "3"
+      check edge["open"] == "true"
+      check edge["line"] == "green"
+      check parseJson(edge["stops"]) == %*["X", "Y"]
+      writeJsonGraph(g, filename)
+      let restored = readJsonGraph(filename)
+      check restored.getNodeAttr("A") == g.getNodeAttr("A")
+      check restored["B", "A"] == edge
+      check restored.numberOfNodes() == 3
+
+  test "Graph6 and Sparse6 switch to the extended order header at 63 nodes":
+    var g = newGraph[int]()
+    for i in 0 ..< 62:
+      g.addNode(i)
+    check writeGraph6(g) == "}" & repeat('?', 316)
+    check writeSparse6(g) == ":}"
+    g.addNode(62)
+    let dense = "~??~" & repeat('?', 326)
+    check writeGraph6(g) == dense
+    check writeSparse6(g) == ":~??~"
+    for decoded in [readGraph6(dense), readSparse6(":~??~")]:
+      check decoded.numberOfNodes() == 63
+      check decoded.numberOfEdges() == 0
+
   test "legacy directed argument has an actionable error":
     try:
       discard loadFromEdgeListString[int]("1 2", directed = true)
