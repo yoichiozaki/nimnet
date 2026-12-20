@@ -4,6 +4,7 @@ import std/[tables, sets, deques, algorithm, random, heapqueue, math]
 import ../types
 import ../graph
 import ../digraph
+from ./centrality import edgeBetweennessCentrality
 
 # =============================================================================
 # Modularity
@@ -213,57 +214,19 @@ proc labelPropagationCommunities*[N](g: Graph[N], maxIter: int = 100): seq[HashS
 # =============================================================================
 
 proc girvanNewmanStep[N](g: Graph[N]): (N, N) =
-  ## Find the edge with highest betweenness and return it.
-  var bestEdge: (N, N)
+  let scores = edgeBetweennessCentrality(g, normalized = false)
   var bestBC = -1.0
-  for source in g.nodes:
-    var stack = newSeq[N]()
-    var pred = initTable[N, seq[N]]()
-    var sigma = initTable[N, float]()
-    var dist = initTable[N, int]()
-    for node in g.nodes:
-      pred[node] = newSeq[N]()
-      sigma[node] = 0.0
-      dist[node] = -1
-    sigma[source] = 1.0
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let v = queue.popFirst()
-      stack.add(v)
-      for w in g.neighbors(v):
-        if dist[w] < 0:
-          queue.addLast(w)
-          dist[w] = dist[v] + 1
-        if dist[w] == dist[v] + 1:
-          sigma[w] += sigma[v]
-          pred[w].add(v)
-    var delta = initTable[N, float]()
-    for node in g.nodes:
-      delta[node] = 0.0
-    for i in countdown(stack.len - 1, 0):
-      let w = stack[i]
-      let coeff = (1.0 + delta[w]) / sigma[w]
-      for v in pred[w]:
-        let c = sigma[v] * coeff
-        # Track edge betweenness
-        let edgeBC = c
-        if edgeBC > bestBC:
-          bestBC = edgeBC
-          bestEdge = (v, w)
-        delta[v] += c
-  bestEdge
+  for (u, v) in g.edges:
+    let score = scores[(u, v)] + scores[(v, u)]
+    if score > bestBC:
+      bestBC = score
+      result = (u, v)
 
 proc girvanNewman*[N](g: Graph[N], k: int = 2): seq[HashSet[N]] =
   ## Detect communities using the Girvan-Newman algorithm.
   ## Iteratively removes edges with highest betweenness centrality.
   ## Returns partition into k communities.
-  var h = newGraph[N]()
-  for n in g.nodes:
-    h.addNode(n)
-  for (u, v) in g.edges:
-    h.addEdge(u, v, g[u, v])
+  var h = g.copy()
   while true:
     # Count connected components
     var visited = initHashSet[N]()
@@ -288,8 +251,7 @@ proc girvanNewman*[N](g: Graph[N], k: int = 2): seq[HashSet[N]] =
       return components
     # Remove edge with highest betweenness
     let (u, v) = girvanNewmanStep(h)
-    if h.hasEdge(u, v):
-      h.removeEdge(u, v)
+    h.removeEdge(u, v)
 
 proc kernighanLinBisection*[N](g: Graph[N]): (HashSet[N], HashSet[N]) =
   ## Bisect the graph using the Kernighan-Lin algorithm.
