@@ -5,9 +5,10 @@
 ## - ``shellLayout`` — nodes on concentric circles
 ## - ``randomLayout`` — random positions
 ## - ``spectralLayout`` — positions from Laplacian eigenvectors
+## - ``planarLayout`` — crossing-free straight-line drawing of planar graphs
 
 import std/[tables, sets, math, random, algorithm]
-import ../types, ../graph, ../digraph
+import ../types, ../graph, ../digraph, ./planarity
 
 type
   Position* = tuple[x, y: float]
@@ -520,7 +521,52 @@ proc forceAtlas2Layout*[N](g: Graph[N], iterations: int = 50,
       result[nodeList[i]] = (result[nodeList[i]].x + speed * forces[i].x,
                               result[nodeList[i]].y + speed * forces[i].y)
 
-proc planarLayout*[N](g: Graph[N]): Layout[N] =
-  ## Simple planar layout. Positions nodes using a canonical ordering.
-  ## Falls back to circular layout as a simplified implementation.
-  result = circularLayout(g)
+proc planarLayoutFromResult[N](res: PlanarityResult[N], scale: float,
+                               center: Position): Layout[N] =
+  result = initTable[N, Position]()
+  if not res.isPlanar:
+    raise newException(NimNetUnfeasible, "planarLayout: graph is not planar")
+  let grid = combinatorialEmbeddingToPos(res.embedding)
+  if grid.len == 0:
+    return
+  var mx = 0.0
+  var my = 0.0
+  for p in grid.values:
+    mx += float(p.x)
+    my += float(p.y)
+  mx /= float(grid.len)
+  my /= float(grid.len)
+  var lim = 0.0
+  for p in grid.values:
+    lim = max(lim, max(abs(float(p.x) - mx), abs(float(p.y) - my)))
+  let f = if lim > 0.0: scale / lim else: 0.0
+  for nd, p in grid.pairs:
+    result[nd] = (center.x + (float(p.x) - mx) * f,
+                  center.y + (float(p.y) - my) * f)
+
+proc planarLayout*[N](g: Graph[N], scale: float = 1.0,
+                      center: Position = (0.0, 0.0)): Layout[N] =
+  ## Crossing-free straight-line layout of a planar graph.
+  ##
+  ## Computes a planar embedding with the Left-Right planarity test
+  ## (``checkPlanarity``) and places the nodes with the shift method
+  ## (``combinatorialEmbeddingToPos``), like ``networkx.planar_layout``. The
+  ## integer grid drawing is centred on ``center`` and scaled so that the
+  ## largest coordinate offset is ``scale`` (every coordinate lies within
+  ## ``scale`` of ``center``). Disconnected graphs and isolated nodes are
+  ## supported; a single node is placed at ``center`` and the empty graph
+  ## yields an empty layout. Self-loops are ignored. O(n + m) expected time.
+  ##
+  ## Raises ``NimNetUnfeasible`` if ``g`` is not planar.
+  ##
+  ## References: de Fraysseix, Pach & Pollack, "How to draw a planar graph on
+  ## a grid", Combinatorica 10(1), 1990; Chrobak & Payne, "A linear-time
+  ## algorithm for drawing a planar graph on a grid", Inf. Process. Lett.
+  ## 54(4), 1995.
+  planarLayoutFromResult(checkPlanarity(g), scale, center)
+
+proc planarLayout*[N](g: DiGraph[N], scale: float = 1.0,
+                      center: Position = (0.0, 0.0)): Layout[N] =
+  ## ``planarLayout`` for a directed graph (edge directions are ignored).
+  ## Raises ``NimNetUnfeasible`` if the underlying graph is not planar.
+  planarLayoutFromResult(checkPlanarity(g), scale, center)

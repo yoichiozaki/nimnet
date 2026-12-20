@@ -976,3 +976,309 @@ proc shortestSimplePaths*[N](g: DiGraph[N], source, target: N, k: int = 10): seq
         newCandidates.add(c)
     candidates = newCandidates
     if not added: break
+
+# =============================================================================
+# Bidirectional and multi-source searches
+# =============================================================================
+#
+# These searches work directly on the adjacency tables so that they only touch
+# the part of the graph they explore (no O(n + m) index/CSR preprocessing):
+# a point-to-point query whose answer is close costs far less than one
+# single-source run.
+
+proc negativeWeightError() {.noinline, noreturn.} =
+  raise newException(ValueError, "Dijkstra requires non-negative edge weights")
+
+proc eraseLoops[N](path: seq[N]): seq[N] =
+  ## Remove closed sub-walks (only possible with zero-weight cycles).
+  var pos = initTable[N, int]()
+  for x in path:
+    let p = pos.getOrDefault(x, -1)
+    if p >= 0:
+      for j in p + 1 ..< result.len:
+        pos.del(result[j])
+      result.setLen(p + 1)
+    else:
+      pos[x] = result.len
+      result.add(x)
+
+proc bidirectionalDijkstraImpl[N](fwd, bwd: Table[N, Table[N, EdgeAttr]],
+                                  source, target: N): (float, seq[N]) =
+  if source notin fwd:
+    raise newException(NodeNotFound, "Source node not found")
+  if target notin fwd:
+    raise newException(NodeNotFound, "Target node not found")
+  if source == target:
+    return (0.0, @[source])
+  var distF = initTable[N, float]()
+  var distB = initTable[N, float]()
+  var predF = initTable[N, N]()
+  var predB = initTable[N, N]()
+  var doneF = initHashSet[N]()
+  var doneB = initHashSet[N]()
+  var heapF, heapB: HeapQueue[DijkEntry[N]]
+  distF[source] = 0.0
+  distB[target] = 0.0
+  heapF.push(DijkEntry[N](dist: 0.0, node: source))
+  heapB.push(DijkEntry[N](dist: 0.0, node: target))
+  var mu = Inf
+  var meetU, meetV: N
+  var found = false
+  while true:
+    while heapF.len > 0 and heapF[0].node in doneF:
+      discard heapF.pop()
+    while heapB.len > 0 and heapB[0].node in doneB:
+      discard heapB.pop()
+    if heapF.len == 0 or heapB.len == 0:
+      break
+    # Stopping rule: no s-t path through unsettled nodes can beat mu.
+    if heapF[0].dist + heapB[0].dist >= mu:
+      break
+    if heapF[0].dist <= heapB[0].dist:
+      let e = heapF.pop()
+      let u = e.node
+      doneF.incl(u)
+      for v, attr in fwd[u].pairs:
+        if attr.weight < 0.0:
+          negativeWeightError()
+        let nd = e.dist + attr.weight
+        if v notin doneF and nd < distF.getOrDefault(v, Inf):
+          distF[v] = nd
+          predF[v] = u
+          heapF.push(DijkEntry[N](dist: nd, node: v))
+        let db = distB.getOrDefault(v, Inf)
+        if nd + db < mu:
+          mu = nd + db
+          meetU = u
+          meetV = v
+          found = true
+    else:
+      let e = heapB.pop()
+      let v = e.node
+      doneB.incl(v)
+      for u, attr in bwd[v].pairs:
+        if attr.weight < 0.0:
+          negativeWeightError()
+        let nd = e.dist + attr.weight
+        if u notin doneB and nd < distB.getOrDefault(u, Inf):
+          distB[u] = nd
+          predB[u] = v
+          heapB.push(DijkEntry[N](dist: nd, node: u))
+        let df = distF.getOrDefault(u, Inf)
+        if df + nd < mu:
+          mu = df + nd
+          meetU = u
+          meetV = v
+          found = true
+  if not found:
+    raise newException(NimNetNoPath, "No path between source and target")
+  var path = @[meetU]
+  var x = meetU
+  while x in predF:
+    x = predF[x]
+    path.add(x)
+  path.reverse()
+  x = meetV
+  path.add(x)
+  while x in predB:
+    x = predB[x]
+    path.add(x)
+  result = (mu, eraseLoops(path))
+
+proc bidirectionalDijkstra*[N](g: Graph[N], source, target: N): (float, seq[N]) =
+  ## Weighted shortest path by bidirectional Dijkstra: returns
+  ## ``(length, path)``.
+  ##
+  ## A forward search from ``source`` and a backward search from ``target``
+  ## advance the side with the smaller tentative distance; ``mu`` (best
+  ## ``s``–``t`` path seen when an edge joins the two searches) is final as
+  ## soon as ``topForward + topBackward >= mu`` (I. Pohl, "Bi-directional
+  ## search", Machine Intelligence 6, 1971). Worst case O((n + m) log n),
+  ## usually exploring two small balls instead of one large one.
+  ##
+  ## ``source == target`` returns ``(0.0, @[source])``. Raises
+  ## ``NodeNotFound`` for a missing endpoint, ``NimNetNoPath`` if ``target``
+  ## is unreachable, and ``ValueError`` if a scanned edge has a negative
+  ## weight.
+  bidirectionalDijkstraImpl(g.adj, g.adj, source, target)
+
+proc bidirectionalDijkstra*[N](g: DiGraph[N], source, target: N): (float, seq[N]) =
+  ## Directed bidirectional Dijkstra (backward search follows predecessor
+  ## edges); see the ``Graph`` overload for semantics, complexity and
+  ## reference.
+  bidirectionalDijkstraImpl(g.adj, g.pred, source, target)
+
+proc bidirectionalBfsImpl[N](fwd, bwd: Table[N, Table[N, EdgeAttr]],
+                             source, target: N): seq[N] =
+  if source notin fwd:
+    raise newException(NodeNotFound, "Source node not found")
+  if target notin fwd:
+    raise newException(NodeNotFound, "Target node not found")
+  if source == target:
+    return @[source]
+  var predF = initTable[N, N]()
+  var predB = initTable[N, N]()
+  predF[source] = source
+  predB[target] = target
+  var fringeF = @[source]
+  var fringeB = @[target]
+  var found = false
+  var meet: N
+  while fringeF.len > 0 and fringeB.len > 0 and not found:
+    var next: seq[N]
+    if fringeF.len <= fringeB.len:
+      block scan:
+        for v in fringeF:
+          for w in fwd[v].keys:
+            if w notin predF:
+              predF[w] = v
+              next.add(w)
+            if w in predB:
+              meet = w
+              found = true
+              break scan
+      fringeF = next
+    else:
+      block scan:
+        for v in fringeB:
+          for w in bwd[v].keys:
+            if w notin predB:
+              predB[w] = v
+              next.add(w)
+            if w in predF:
+              meet = w
+              found = true
+              break scan
+      fringeB = next
+  if not found:
+    raise newException(NimNetNoPath, "No path between source and target")
+  var x = meet
+  result = @[x]
+  while x != source:
+    x = predF[x]
+    result.add(x)
+  result.reverse()
+  x = meet
+  while x != target:
+    x = predB[x]
+    result.add(x)
+
+proc bidirectionalShortestPath*[N](g: Graph[N], source, target: N): seq[N] =
+  ## Unweighted shortest path (fewest edges) by bidirectional BFS: whole BFS
+  ## levels are expanded from whichever side currently has the smaller
+  ## frontier, stopping when the frontiers touch (Pohl 1971; same scheme as
+  ## NetworkX ``bidirectional_shortest_path``). Worst case O(n + m).
+  ##
+  ## ``source == target`` returns ``@[source]``. Raises ``NodeNotFound`` for
+  ## a missing endpoint and ``NimNetNoPath`` if ``target`` is unreachable.
+  bidirectionalBfsImpl(g.adj, g.adj, source, target)
+
+proc bidirectionalShortestPath*[N](g: DiGraph[N], source, target: N): seq[N] =
+  ## Directed bidirectional BFS (backward search follows predecessor
+  ## edges); see the ``Graph`` overload.
+  bidirectionalBfsImpl(g.adj, g.pred, source, target)
+
+proc multiSourceImpl[N](adj: Table[N, Table[N, EdgeAttr]], sources: openArray[N],
+                        hasTarget: bool, target: N, cutoff: float,
+                        dist: var Table[N, float], pred: var Table[N, N],
+                        order: var seq[N]): bool =
+  ## Dijkstra seeded with every source at distance 0. Fills settled
+  ## distances, predecessor links and the settle order; returns true when
+  ## ``target`` was settled (only if ``hasTarget``).
+  if sources.len == 0:
+    raise newException(ValueError, "sources must not be empty")
+  for s in sources:
+    if s notin adj:
+      raise newException(NodeNotFound, "Source node not found")
+  if hasTarget and target notin adj:
+    raise newException(NodeNotFound, "Target node not found")
+  var tent = initTable[N, float]()
+  var heap: HeapQueue[DijkEntry[N]]
+  for s in sources:
+    if s notin tent:
+      tent[s] = 0.0
+      heap.push(DijkEntry[N](dist: 0.0, node: s))
+  while heap.len > 0:
+    let e = heap.pop()
+    let u = e.node
+    if u in dist:
+      continue
+    dist[u] = e.dist
+    order.add(u)
+    if hasTarget and u == target:
+      return true
+    for v, attr in adj[u].pairs:
+      if attr.weight < 0.0:
+        negativeWeightError()
+      let nd = e.dist + attr.weight
+      if nd > cutoff or v in dist:
+        continue
+      if nd < tent.getOrDefault(v, Inf):
+        tent[v] = nd
+        pred[v] = u
+        heap.push(DijkEntry[N](dist: nd, node: v))
+  false
+
+proc multiSourceAll[N](adj: Table[N, Table[N, EdgeAttr]], sources: openArray[N],
+                       cutoff: float): (Table[N, float], Table[N, seq[N]]) =
+  var dist = initTable[N, float]()
+  var pred = initTable[N, N]()
+  var order: seq[N]
+  discard multiSourceImpl(adj, sources, false, default(N), cutoff, dist, pred, order)
+  var paths = initTable[N, seq[N]](order.len)
+  for v in order:
+    if v in pred:
+      var p = paths[pred[v]]
+      p.add(v)
+      paths[v] = p
+    else:
+      paths[v] = @[v]
+  result = (dist, paths)
+
+proc multiSourceTarget[N](adj: Table[N, Table[N, EdgeAttr]], sources: openArray[N],
+                          target: N, cutoff: float): (float, seq[N]) =
+  var dist = initTable[N, float]()
+  var pred = initTable[N, N]()
+  var order: seq[N]
+  if not multiSourceImpl(adj, sources, true, target, cutoff, dist, pred, order):
+    raise newException(NimNetNoPath, "No path from the sources to target")
+  var path = @[target]
+  var x = target
+  while x in pred:
+    x = pred[x]
+    path.add(x)
+  path.reverse()
+  result = (dist[target], path)
+
+proc multiSourceDijkstra*[N](g: Graph[N], sources: openArray[N],
+                             cutoff = Inf): (Table[N, float], Table[N, seq[N]]) =
+  ## Shortest weighted distances and paths from the nearest of several
+  ## ``sources``: Dijkstra with every source seeded at distance 0 (as NetworkX
+  ## ``multi_source_dijkstra``). Returns ``(distance, path)`` tables over the
+  ## reached nodes; each path starts at its closest source. Nodes farther
+  ## than ``cutoff`` are omitted. O((n + m) log n).
+  ##
+  ## Raises ``ValueError`` for an empty ``sources`` or a negative edge weight
+  ## and ``NodeNotFound`` for a missing source. For ``Graph[float]`` pass
+  ## ``cutoff`` by name to avoid selecting the ``target`` overload.
+  multiSourceAll(g.adj, sources, cutoff)
+
+proc multiSourceDijkstra*[N](g: DiGraph[N], sources: openArray[N],
+                             cutoff = Inf): (Table[N, float], Table[N, seq[N]]) =
+  ## Directed multi-source Dijkstra (follows out-edges); see the ``Graph``
+  ## overload.
+  multiSourceAll(g.adj, sources, cutoff)
+
+proc multiSourceDijkstra*[N](g: Graph[N], sources: openArray[N], target: N,
+                             cutoff = Inf): (float, seq[N]) =
+  ## Shortest ``(length, path)`` from the nearest of ``sources`` to
+  ## ``target``; the search stops as soon as ``target`` is settled.
+  ## O((n + m) log n). Raises ``NodeNotFound`` for missing nodes,
+  ## ``NimNetNoPath`` if ``target`` is unreachable within ``cutoff`` and
+  ## ``ValueError`` for an empty ``sources`` or a negative edge weight.
+  multiSourceTarget(g.adj, sources, target, cutoff)
+
+proc multiSourceDijkstra*[N](g: DiGraph[N], sources: openArray[N], target: N,
+                             cutoff = Inf): (float, seq[N]) =
+  ## Directed variant of the targeted multi-source Dijkstra.
+  multiSourceTarget(g.adj, sources, target, cutoff)

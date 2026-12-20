@@ -76,6 +76,16 @@ import nimnet/algorithms/node_classification; export node_classification
 import nimnet/algorithms/leiden;             export leiden
 import nimnet/algorithms/approximation;      export approximation
 import nimnet/algorithms/misc;               export misc
+import nimnet/algorithms/assignment;         export assignment
+import nimnet/algorithms/infomap;            export infomap
+import nimnet/algorithms/densest;            export densest
+import nimnet/algorithms/hyperanf;           export hyperanf
+import nimnet/algorithms/bmssp;              export bmssp
+import nimnet/algorithms/local_clustering;   export local_clustering
+import nimnet/algorithms/random_walks;       export random_walks
+import nimnet/algorithms/approx_centrality;  export approx_centrality
+import nimnet/algorithms/branchings;         export branchings
+import nimnet/algorithms/feedback_arc_set;   export feedback_arc_set
 
 # --- Generators ---
 import nimnet/generators/classic;          export classic
