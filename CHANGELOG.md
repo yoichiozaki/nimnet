@@ -7,6 +7,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Interactive algorithm visualizer on GitHub Pages (`docs/visualizer/`). It
+  steps through graph algorithms in the browser with an editable graph,
+  playback controls and pseudocode highlighting. The new algorithm catalog and
+  research notes pages document each method, its time bound and its sources.
+- Linear-time Left-Right planarity test: `checkPlanarity` with a
+  `PlanarEmbedding` certificate, `kuratowskiSubgraph`, face traversal,
+  `combinatorialEmbeddingToPos` and `planarLayout`. Planar drawings use
+  de Fraysseix–Pach–Pollack placement with the Chrobak–Payne shift.
+- Exact O(n³) Edmonds blossom `maximumWeightMatching` and
+  `minimumWeightMatching`.
+- New `assignment` module: `linearSumAssignment` (Jonker–Volgenant/Crouse) and
+  `minimumWeightFullMatching`.
+- TSP solvers: `tspChristofides`, exact `tspHeldKarp`, `tspOrOpt`,
+  `tspSimulatedAnnealing` and `tspThresholdAccepting`.
+- VF2++ isomorphism engine: `vf2ppIsIsomorphic`, `vf2ppIsomorphism`,
+  `vf2ppAllIsomorphisms`, plus induced subgraph isomorphism and monomorphism,
+  with node and edge match callbacks.
+- Community detection:
+  - A full Leiden implementation (refinement phase; modularity or CPM quality,
+    selected with `LeidenQuality`) and `leidenQuality`.
+  - New `infomap` module (`mapEquation`, `infomapCommunities`).
+  - `asynLpaCommunities`, `fastLabelPropagationCommunities` and
+    `kCliqueCommunities`.
+- Flow:
+  - Selectable `FlowAlgorithm` engines: highest-label push–relabel (the new
+    default), Dinitz, Boykov–Kolmogorov and Edmonds–Karp.
+  - `maximumFlow` for `Graph`, `minimumCutValue`, `preflowPush` and
+    `boykovKolmogorov`.
+  - Gusfield `gomoryHuTree` and heap-based Stoer–Wagner.
+- Cohesive subgraphs and colouring:
+  - Tomita-pivoted, degeneracy-ordered `findCliques`.
+  - Branch-and-bound `maxClique` and `maxWeightClique`.
+  - `greedyColor` strategies (DSatur, smallest-last, independent set,
+    connected BFS/DFS, random).
+  - `exactColoring` and `chromaticNumberExact`.
+  - `trussDecomposition` and `trussNumbers`, and `coreNumber` for `DiGraph`.
+  - New `densest` module (Charikar, Greedy++, FISTA and exact
+    `densestSubgraph`).
+- Distances:
+  - BoundingDiameters for `diameter`, `radius`, `center`, `periphery` and
+    `eccentricityMap`, plus `diameterIFub`.
+  - `bidirectionalDijkstra`, `bidirectionalShortestPath` and
+    `multiSourceDijkstra`.
+  - De Pina `minimumCycleBasis`.
+  - New `hyperanf` module (HyperANF neighbourhood function,
+    `effectiveDiameter`, `averageDistanceApprox`).
+- New `bmssp` module: `bmsspShortestPathLengths` and `bmsspShortestPaths`,
+  implementing the STOC 2025 sorting-barrier-breaking single-source shortest
+  paths of Duan et al.
+- New `branchings` module: Edmonds/Tarjan maximum and minimum branchings and
+  spanning arborescences in O(m log n).
+- New `feedback_arc_set` module: Eades–Lin–Smyth `greedyFeedbackArcSet`, exact
+  `minimumFeedbackArcSet` and `isFeedbackArcSet`.
+- Chordal graphs: O(n + m) `lexBfsOrdering`, `maximumCardinalitySearch`,
+  `chordalGraphCliques` and `chordalGraphTreewidth`; `completeToChordal` now
+  uses the MCS-M minimal triangulation.
+- Treewidth: `treewidthMinDegree`, `treewidthMinFillIn`, exact
+  `treewidthExact`, `treeDecomposition(g, ordering)` and
+  `isValidTreeDecomposition`.
+- Weighted Steiner trees with Mehlhorn (the default) or
+  Kou–Markowsky–Berman, selected with `SteinerTreeMethod`.
+- New `local_clustering` module: Andersen–Chung–Lang push, hk-relax heat
+  kernel, `sweepCut`, `pageRankNibble` and `localCluster`.
+- New `random_walks` module: Vose `AliasTable`, DeepWalk `randomWalks`,
+  `node2vecWalks` and `randomWalkWithRestartScores`.
+- New `approx_centrality` module: Brandes–Pich and Riondato–Kornaropoulos
+  betweenness sampling and Eppstein–Wang closeness sampling.
+
+### Changed
+- Exact centrality measures run on compact int-indexed arrays and give the same
+  results as before (harmonic centrality differs by at most 4.4e-15). This
+  covers betweenness, closeness, harmonic, edge betweenness, load,
+  percolation, HITS, eigenvector and Katz. On a 20k-node Barabási–Albert
+  graph, betweenness drops from 425 s to 23 s, closeness from 181 s to
+  9.9 s, and Katz from 5.3 s to 0.22 s.
+- Speed-ups measured in release builds:
+
+  | Operation | Graph | Before | After |
+  |:--|:--|--:|--:|
+  | `diameter` | 50k-node Barabási–Albert graph | about 20 min | 0.34 s |
+  | `maxClique` | G(200, 0.5) | 18.9 s | 11 ms |
+  | isomorphism | random 3-regular, n = 30 | over 60 s | 0.15 ms |
+  | `leidenCommunities` | 2 000 nodes | 4.1 s | 8 ms |
+  | `steinerTree` | 20 000 nodes | 6 s | 12 ms |
+  | `isChordal` | 5 000 nodes | 845 ms | 2 ms |
+  | `treeDecomposition` | 1 000 nodes | 2 s | 10 ms |
+
+  Max-flow is 5–10× faster and Stoer–Wagner up to 240× faster.
+- **Behaviour changes:**
+  - `isPlanar` is now exact. For example, the Petersen graph is correctly
+    reported as non-planar.
+  - `maximumFlow`-family procedures raise `NimNetError` when source equals
+    sink.
+  - `leidenCommunities` now returns real Leiden partitions, so they can
+    differ from earlier Louvain-like results.
+  - `greedyColor` raises `ValueError` for an unknown strategy.
+  - `onionLayers` now matches NetworkX.
+  - `minimumCycleBasis` is weighted by default and returns true minimum
+    bases.
+  - `steinerTree` is now weighted and raises `NimNetNoPath` for disconnected
+    terminals.
+  - `perfectEliminationOrder` returns an empty sequence for non-chordal
+    graphs.
+  - `chordalGraphCliques` raises `NimNetError` for non-chordal graphs.
+  - Isomorphism checks now require self-loops to match.
+  - `planarLayout` raises `NimNetUnfeasible` for non-planar graphs.
+
+### Fixed
+- `isPlanar` no longer accepts non-planar graphs that avoid the old
+  edge-count heuristic.
+- `minimumCycleBasis` returned bases that were not minimum.
+- `gomoryHuTree` returned incorrect cut values.
+- The legacy `treeDecomposition(g)` could return a disconnected tree.
+- `equitableColor` and several generic procedures now compile on Nim 2.0
+  when the caller has not imported `std/tables`.
+
 ## [1.1.0] - 2026-09-12
 
 ### Added

@@ -146,13 +146,9 @@ suite "Planarity":
     let g = completeGraph[int](5)
     check isPlanar(g) == false
 
-  test "petersen graph - known limitation":
-    # The Petersen graph is non-planar but our simplified algorithm
-    # (edge bounds + K5/K3,3 subgraph detection) cannot detect this.
-    # A full Boyer-Myrvold or LR planarity test would be needed.
+  test "petersen graph is not planar":
     let g = petersenGraph()
-    # Currently returns true (false positive) - documented limitation
-    check isPlanar(g) == true
+    check isPlanar(g) == false
 
   test "small graph <= 4 nodes":
     let g = completeGraph[int](3)

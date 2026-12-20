@@ -52,63 +52,261 @@ proc approxNodeConnectivity*[N](g: Graph[N]): int =
 # Steiner Tree (#134)
 # =============================================================================
 
-proc steinerTree*[N](g: Graph[N], terminalNodes: HashSet[N]): Graph[N] =
-  ## Approximate Steiner tree connecting terminal nodes.
-  ## Uses the minimum spanning tree of shortest paths heuristic.
-  result = newGraph[N]()
-  if terminalNodes.len <= 1:
-    for n in terminalNodes:
-      result.addNode(n)
-    return
-  let terminals = terminalNodes.toSeq()
-  # Build complete graph on terminals with shortest path distances
-  type WEdge = tuple[w: float, i, j: int, path: seq[N]]
-  var edges: seq[WEdge]
-  for i in 0 ..< terminals.len:
-    for j in i + 1 ..< terminals.len:
-      # BFS for shortest path
-      var dist = initTable[N, int]()
-      var prev = initTable[N, N]()
-      dist[terminals[i]] = 0
-      var queue = initDeque[N]()
-      queue.addLast(terminals[i])
-      while queue.len > 0:
-        let u = queue.popFirst()
-        if u == terminals[j]: break
-        for v in g.neighbors(u):
-          if v notin dist:
-            dist[v] = dist[u] + 1
-            prev[v] = u
-            queue.addLast(v)
-      if terminals[j] in dist:
-        var path = @[terminals[j]]
-        var curr = terminals[j]
-        while curr != terminals[i]:
-          curr = prev[curr]
-          path.add(curr)
-        edges.add((float(dist[terminals[j]]), i, j, path))
-  # Kruskal on complete terminal graph
-  edges.sort(proc(a, b: WEdge): int =
-    if a.w < b.w: -1
-    elif a.w > b.w: 1
-    else: 0)
-  var parent = newSeq[int](terminals.len)
-  for i in 0 ..< terminals.len:
+type
+  SteinerTreeMethod* = enum
+    ## Approximation algorithm used by `steinerTree`.
+    stmMehlhorn = "mehlhorn" ## Mehlhorn (1988), O(m + n log n). Default.
+    stmKou = "kou"           ## Kou, Markowsky & Berman (1981), O(t (m + n log n)).
+
+  SteinerCsr = object
+    n: int
+    start, nbr: seq[int]
+    w: seq[float]
+
+proc steinerCsr[N](g: Graph[N], nodes: seq[N], idx: Table[N, int]): SteinerCsr =
+  result.n = nodes.len
+  result.start = newSeq[int](nodes.len + 1)
+  for i, u in nodes:
+    for v, attr in g.adj[u].pairs:
+      if v == u: continue
+      let w = attr.weight
+      if not (w >= 0.0 and w < Inf):
+        raise newException(ValueError,
+          "steinerTree requires finite non-negative edge weights")
+      result.nbr.add(idx[v])
+      result.w.add(w)
+    result.start[i + 1] = result.nbr.len
+
+proc steinerDijkstra(c: SteinerCsr, sources: openArray[int],
+                     dist: var seq[float], src, pred: var seq[int],
+                     predW: var seq[float]) =
+  ## Multi-source Dijkstra; ``src[v]`` is the source whose region contains v.
+  dist = newSeq[float](c.n)
+  src = newSeq[int](c.n)
+  pred = newSeq[int](c.n)
+  predW = newSeq[float](c.n)
+  for v in 0 ..< c.n:
+    dist[v] = Inf
+    src[v] = -1
+    pred[v] = -1
+  var heap = initHeapQueue[(float, int)]()
+  for s in sources:
+    dist[s] = 0.0
+    src[s] = s
+    heap.push((0.0, s))
+  while heap.len > 0:
+    let (d, u) = heap.pop()
+    if d > dist[u]: continue
+    for k in c.start[u] ..< c.start[u + 1]:
+      let v = c.nbr[k]
+      let nd = d + c.w[k]
+      if nd < dist[v]:
+        dist[v] = nd
+        src[v] = src[u]
+        pred[v] = u
+        predW[v] = c.w[k]
+        heap.push((nd, v))
+
+proc steinerFind(parent: var seq[int], x: int): int =
+  var r = x
+  while parent[r] != r:
+    r = parent[r]
+  var c = x
+  while parent[c] != r:
+    let nx = parent[c]
+    parent[c] = r
+    c = nx
+  r
+
+proc steinerKruskal(n: int, edges: var seq[(float, int, int)]): seq[(int, int)] =
+  ## Minimum spanning forest edges of the given edge list over ``0 ..< n``.
+  edges.sort()
+  var parent = newSeq[int](n)
+  for i in 0 ..< n:
     parent[i] = i
-  proc find(x: int): int =
-    var c = x
-    while parent[c] != c:
-      parent[c] = parent[parent[c]]
-      c = parent[c]
-    c
-  for e in edges:
-    if find(e.i) != find(e.j):
-      parent[find(e.i)] = find(e.j)
-      for node in e.path:
-        result.addNode(node)
-      for k in 0 ..< e.path.len - 1:
-        if not result.hasEdge(e.path[k], e.path[k + 1]):
-          result.addEdge(e.path[k], e.path[k + 1])
+  for (_, a, b) in edges:
+    let ra = steinerFind(parent, a)
+    let rb = steinerFind(parent, b)
+    if ra != rb:
+      parent[ra] = rb
+      result.add((a, b))
+
+proc steinerPrune(n: int, treeEdges: seq[(int, int)],
+                  isTerminal: seq[bool]): seq[(int, int)] =
+  ## Repeatedly delete non-terminal leaves of a forest.
+  var deg = newSeq[int](n)
+  var inc0 = newSeq[seq[int]](n)
+  for e, (a, b) in treeEdges:
+    inc deg[a]
+    inc deg[b]
+    inc0[a].add(e)
+    inc0[b].add(e)
+  var dead = newSeq[bool](treeEdges.len)
+  var stack: seq[int]
+  for v in 0 ..< n:
+    if deg[v] == 1 and not isTerminal[v]: stack.add(v)
+  while stack.len > 0:
+    let v = stack.pop()
+    if deg[v] != 1: continue
+    for e in inc0[v]:
+      if dead[e]: continue
+      dead[e] = true
+      dec deg[v]
+      let (a, b) = treeEdges[e]
+      let o = if a == v: b else: a
+      dec deg[o]
+      if deg[o] == 1 and not isTerminal[o]: stack.add(o)
+  for e, edge in treeEdges:
+    if not dead[e]: result.add(edge)
+
+proc mehlhornCore(c: SteinerCsr, terms: seq[int]): seq[(int, int)] =
+  var dist, predW: seq[float]
+  var src, pred: seq[int]
+  steinerDijkstra(c, terms, dist, src, pred, predW)
+  # Cheapest bridging edge for every pair of adjacent Voronoi regions.
+  var best = initTable[(int, int), (float, int, int)]()
+  for u in 0 ..< c.n:
+    if src[u] < 0: continue
+    for k in c.start[u] ..< c.start[u + 1]:
+      let v = c.nbr[k]
+      if v < u or src[v] == src[u]: continue
+      let cost = dist[u] + c.w[k] + dist[v]
+      let key = (min(src[u], src[v]), max(src[u], src[v]))
+      if key notin best or cost < best[key][0]:
+        best[key] = (cost, u, v)
+  var candidates = newSeqOfCap[(float, int, int)](best.len)
+  var bridgeOf = initTable[(int, int), (int, int)](best.len)
+  for key, val in best.pairs:
+    candidates.add((val[0], key[0], key[1]))
+    bridgeOf[key] = (val[1], val[2])
+  let mst = steinerKruskal(c.n, candidates)
+  if mst.len != terms.len - 1:
+    raise newException(NimNetNoPath, "terminal nodes are not connected")
+  # Expanding every bridge into its two shortest-path-tree branches yields
+  # a tree (each region contributes a subtree of its shortest-path tree).
+  var seen = newSeq[bool](c.n)
+  var treeEdges: seq[(int, int)]
+  for (a, b) in mst:
+    let (u, v) = bridgeOf[(min(a, b), max(a, b))]
+    treeEdges.add((u, v))
+    for x0 in [u, v]:
+      var x = x0
+      while pred[x] >= 0 and not seen[x]:
+        seen[x] = true
+        treeEdges.add((pred[x], x))
+        x = pred[x]
+  var isTerminal = newSeq[bool](c.n)
+  for t in terms: isTerminal[t] = true
+  result = steinerPrune(c.n, treeEdges, isTerminal)
+
+proc kouCore(c: SteinerCsr, terms: seq[int]): seq[(int, int)] =
+  let t = terms.len
+  var preds = newSeq[seq[int]](t)
+  var predWs = newSeq[seq[float]](t)
+  var dmat = newSeq[float](t * t)
+  for i in 0 ..< t:
+    var dist: seq[float]
+    var src: seq[int]
+    steinerDijkstra(c, [terms[i]], dist, src, preds[i], predWs[i])
+    for j in 0 ..< t:
+      dmat[i * t + j] = dist[terms[j]]
+  # Prim's algorithm on the dense metric closure of the terminals.
+  var inTree = newSeq[bool](t)
+  var key = newSeq[float](t)
+  var link = newSeq[int](t)
+  for j in 0 ..< t:
+    key[j] = Inf
+    link[j] = -1
+  key[0] = 0.0
+  var closureEdges: seq[(int, int)]
+  for _ in 0 ..< t:
+    var best = -1
+    for j in 0 ..< t:
+      if not inTree[j] and (best < 0 or key[j] < key[best]):
+        best = j
+    if key[best] == Inf:
+      raise newException(NimNetNoPath, "terminal nodes are not connected")
+    inTree[best] = true
+    if link[best] >= 0: closureEdges.add((link[best], best))
+    for j in 0 ..< t:
+      if not inTree[j] and dmat[best * t + j] < key[j]:
+        key[j] = dmat[best * t + j]
+        link[j] = best
+  # Union of the shortest paths, then its minimum spanning tree.
+  var unionEdges = initTable[(int, int), float]()
+  for (i, j) in closureEdges:
+    var x = terms[j]
+    while x != terms[i]:
+      let p = preds[i][x]
+      unionEdges[(min(p, x), max(p, x))] = predWs[i][x]
+      x = p
+  var edges = newSeqOfCap[(float, int, int)](unionEdges.len)
+  for key, w in unionEdges.pairs:
+    edges.add((w, key[0], key[1]))
+  let mst = steinerKruskal(c.n, edges)
+  var isTerminal = newSeq[bool](c.n)
+  for x in terms: isTerminal[x] = true
+  result = steinerPrune(c.n, mst, isTerminal)
+
+proc steinerTree*[N](g: Graph[N], terminalNodes: HashSet[N],
+                     heuristic = stmMehlhorn): Graph[N] =
+  ## Approximate minimum-weight Steiner tree of ``g`` spanning
+  ## ``terminalNodes``, using edge weights (``EdgeAttr.weight``).
+  ##
+  ## Both heuristics return a tree whose weight is at most
+  ## ``2 (1 - 1/l)`` times the optimum, ``l`` being the number of leaves of
+  ## an optimal tree, and whose leaves are all terminals:
+  ##
+  ## * ``stmMehlhorn`` (default, as in NetworkX 3.6): multi-source Dijkstra
+  ##   Voronoi regions around the terminals, minimum spanning tree of the
+  ##   region graph, expansion of the bridging paths. O(m + n log n).
+  ## * ``stmKou``: minimum spanning tree of the metric closure of the
+  ##   terminals, union of shortest paths, its minimum spanning tree, pruning
+  ##   of non-terminal leaves. O(t (m + n log n) + t^2).
+  ##
+  ## The result contains the tree edges with their original attributes and
+  ## their endpoints (with node attributes). With at most one terminal the
+  ## result contains only the terminal(s). Self-loops are ignored.
+  ##
+  ## Raises ``NodeNotFound`` if a terminal is not in ``g``, ``NimNetNoPath``
+  ## if the terminals are not in one connected component, and ``ValueError``
+  ## for negative or non-finite edge weights.
+  ##
+  ## References: K. Mehlhorn, "A faster approximation algorithm for the
+  ## Steiner problem in graphs", Information Processing Letters 27, 1988; L.
+  ## Kou, G. Markowsky and L. Berman, "A fast algorithm for Steiner
+  ## trees", Acta Informatica 15, 1981.
+  for t in terminalNodes.items:
+    if t notin g:
+      raise newException(NodeNotFound, "terminal node not found in graph")
+  let nodes = g.nodeSeq()
+  var idx = initTable[N, int](max(1, nodes.len))
+  for i, v in nodes:
+    idx[v] = i
+  let c = steinerCsr(g, nodes, idx)
+  if terminalNodes.len <= 1:
+    result = newGraph[N](g.name)
+    for t in terminalNodes.items:
+      result.addNode(t, g.getNodeAttr(t))
+    return
+  var terms = newSeqOfCap[int](terminalNodes.len)
+  for t in terminalNodes.items:
+    terms.add(idx[t])
+  terms.sort()
+  let treeEdges =
+    case heuristic
+    of stmMehlhorn: mehlhornCore(c, terms)
+    of stmKou: kouCore(c, terms)
+  var edges = newSeqOfCap[(N, N)](treeEdges.len)
+  for (a, b) in treeEdges:
+    edges.add((nodes[a], nodes[b]))
+  result = g.edgeSubgraph(edges)
+
+proc steinerTree*[N](g: Graph[N], terminalNodes: openArray[N],
+                     heuristic = stmMehlhorn): Graph[N] =
+  ## Overload of `steinerTree` taking the terminals as an array (duplicates
+  ## are ignored).
+  steinerTree(g, terminalNodes.toHashSet(), heuristic)
 
 # =============================================================================
 # Ramsey R(2,2) (#134)

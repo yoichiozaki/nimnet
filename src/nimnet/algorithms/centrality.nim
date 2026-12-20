@@ -49,96 +49,182 @@ proc outDegreeCentrality*[N](g: DiGraph[N]): Table[N, float] =
     result[node] = float(g.outDegree(node)) * norm
 
 # =============================================================================
+# Internal int-indexed CSR kernels
+# =============================================================================
+#
+# The exact path-based and spectral centralities below run on flat arrays.
+# Nodes are numbered in ``g.adj`` iteration order and every CSR row keeps the
+# iteration order of its adjacency ``Table``, so sources, BFS queues,
+# predecessor scans and floating-point sums all happen in the same order as
+# in the original Table-based implementations: results are bit-for-bit
+# identical (undirected ``harmonicCentrality`` sums per BFS level and agrees
+# to rounding). Result tables are filled in node order, as before.
+
+type
+  CentralityCsr = object
+    off, nbr: seq[int]
+
+  BrandesWork = object
+    dist: seq[int]            # -1 = not reached from the current source
+    sigma, delta: seq[float]
+    order: seq[int]           # BFS order; reversed it is the Brandes stack
+
+proc indexNodes[N](adj: Table[N, Table[N, EdgeAttr]]): (seq[N], Table[N, int]) =
+  var nodes = newSeqOfCap[N](adj.len)
+  var index = initTable[N, int](adj.len)
+  for v in tables.keys(adj):
+    index[v] = nodes.len
+    nodes.add(v)
+  (nodes, index)
+
+proc toCsr[N](adj: Table[N, Table[N, EdgeAttr]],
+              index: Table[N, int]): CentralityCsr =
+  ## Rows in ``adj`` iteration order; must use the order of ``indexNodes``.
+  result.off = newSeqOfCap[int](adj.len + 1)
+  result.off.add(0)
+  var m = 0
+  for row in tables.values(adj):
+    m += row.len
+  result.nbr = newSeqOfCap[int](m)
+  for row in tables.values(adj):
+    for u in tables.keys(row):
+      result.nbr.add(index[u])
+    result.off.add(result.nbr.len)
+
+proc nodeTable[N](nodes: seq[N], values: seq[float]): Table[N, float] =
+  result = initTable[N, float]()
+  for i in 0 ..< nodes.len:
+    result[nodes[i]] = values[i]
+
+proc initBrandesWork(n: int): BrandesWork =
+  result.dist = newSeq[int](n)
+  for d in result.dist.mitems:
+    d = -1
+  result.sigma = newSeq[float](n)
+  result.delta = newSeq[float](n)
+  result.order = newSeqOfCap[int](n)
+
+proc bfsFrom(c: CentralityCsr, w: var BrandesWork, s: int,
+             countPaths: static bool) =
+  ## BFS from ``s``; with ``countPaths`` also counts shortest paths
+  ## (``sigma``). Clears the state of the previous source first.
+  for v in w.order:
+    w.dist[v] = -1
+    w.sigma[v] = 0.0
+    w.delta[v] = 0.0
+  w.order.setLen(0)
+  w.dist[s] = 0
+  w.sigma[s] = 1.0
+  w.order.add(s)
+  var head = 0
+  while head < w.order.len:
+    let v = w.order[head]
+    inc head
+    let d1 = w.dist[v] + 1
+    when countPaths:
+      let sv = w.sigma[v]
+    for e in c.off[v] ..< c.off[v + 1]:
+      let x = c.nbr[e]
+      if w.dist[x] < 0:
+        w.dist[x] = d1
+        w.order.add(x)
+      when countPaths:
+        if w.dist[x] == d1:
+          w.sigma[x] += sv
+
+proc accumulateBetweenness(inArcs: CentralityCsr, w: var BrandesWork,
+                           bc: var seq[float]) =
+  ## Brandes (2001) dependency accumulation for the last ``bfsFrom``;
+  ## ``inArcs`` lists predecessors (the adjacency itself when undirected).
+  for i in countdown(w.order.high, 1):
+    let x = w.order[i]
+    let dPrev = w.dist[x] - 1
+    let sx = w.sigma[x]
+    let tail = 1.0 + w.delta[x]
+    for e in inArcs.off[x] ..< inArcs.off[x + 1]:
+      let v = inArcs.nbr[e]
+      if w.dist[v] == dPrev:
+        w.delta[v] += (w.sigma[v] / sx) * tail
+    bc[x] += w.delta[x]
+
+proc accumulateDependencies(inArcs: CentralityCsr, w: var BrandesWork,
+                            weights: openArray[float], arcScores: var seq[float],
+                            trackArcs: static bool) =
+  ## Dependency accumulation in the ``sigma[v] * (weight + delta) / sigma``
+  ## form shared by edge betweenness, load and percolation centrality;
+  ## ``weights`` empty means weight 1 for every node.
+  for i in countdown(w.order.high, 1):
+    let x = w.order[i]
+    let dPrev = w.dist[x] - 1
+    let wx = if weights.len > 0: weights[x] else: 1.0
+    let coeff = (wx + w.delta[x]) / w.sigma[x]
+    for e in inArcs.off[x] ..< inArcs.off[x + 1]:
+      let v = inArcs.nbr[e]
+      if w.dist[v] == dPrev:
+        let contrib = w.sigma[v] * coeff
+        when trackArcs:
+          arcScores[e] += contrib
+        w.delta[v] += contrib
+
+# =============================================================================
 # Closeness centrality
 # =============================================================================
 
 proc closenessCentrality*[N](g: Graph[N]): Table[N, float] =
-  ## Compute closeness centrality for all nodes.
-  ## C(u) = (n-1) / sum(d(u, v) for all reachable v)
+  ## Compute closeness centrality for all nodes:
+  ## ``C(u) = r(u) / sum(d(u, v) for the r(u) nodes v reachable from u)``,
+  ## i.e. NetworkX ``closeness_centrality(wf_improved=False)``: distances are
+  ## taken within ``u``'s component without the Wasserman-Faust ``r/(n-1)``
+  ## factor. Isolated nodes get 0. Self-loops and weights are ignored.
+  ## O(V(V + E)) time with one BFS per node on int-indexed arrays,
+  ## O(V + E) space. Reference: L. C. Freeman, "Centrality in social
+  ## networks: conceptual clarification", Social Networks 1(3), 1979.
+  let (nodes, index) = indexNodes(g.adj)
+  let c = toCsr(g.adj, index)
+  var w = initBrandesWork(nodes.len)
   result = initTable[N, float]()
-  for source in g.adj.keys:
-    # BFS for shortest path lengths
-    var dist = initTable[N, int]()
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let current = queue.popFirst()
-      let cd = dist[current]
-      for neighbor in g.adj[current].keys:
-        if neighbor notin dist:
-          dist[neighbor] = cd + 1
-          queue.addLast(neighbor)
-    let reachable = dist.len - 1  # excluding self
+  for s in 0 ..< nodes.len:
+    bfsFrom(c, w, s, countPaths = false)
+    let reachable = w.order.len - 1
     if reachable == 0:
-      result[source] = 0.0
+      result[nodes[s]] = 0.0
     else:
       var totalDist = 0
-      for node, d in dist:
-        if node != source:
-          totalDist += d
-      result[source] = float(reachable) / float(totalDist)
+      for i in 1 ..< w.order.len:
+        totalDist += w.dist[w.order[i]]
+      result[nodes[s]] = float(reachable) / float(totalDist)
 
 # =============================================================================
 # Betweenness centrality (Brandes' algorithm)
 # =============================================================================
 
 proc betweennessCentrality*[N](g: Graph[N], normalized: bool = true): Table[N, float] =
-  ## Compute betweenness centrality for all nodes using Brandes' algorithm.
-  result = initTable[N, float]()
-  for n in g.adj.keys:
-    result[n] = 0.0
-
-  for s in g.adj.keys:
-    # Single-source shortest paths
-    var stack: seq[N]
-    var pred = initTable[N, seq[N]]()
-    for n in g.adj.keys:
-      pred[n] = @[]
-    var sigma = initTable[N, float]()
-    for n in g.adj.keys:
-      sigma[n] = 0.0
-    sigma[s] = 1.0
-    var dist = initTable[N, int]()
-    dist[s] = 0
-
-    var queue = initDeque[N]()
-    queue.addLast(s)
-    while queue.len > 0:
-      let v = queue.popFirst()
-      stack.add(v)
-      let dv = dist[v]
-      for w in g.adj[v].keys:
-        # Path discovery
-        if w notin dist:
-          dist[w] = dv + 1
-          queue.addLast(w)
-        # Path counting
-        if dist[w] == dv + 1:
-          sigma[w] += sigma[v]
-          pred[w].add(v)
-
-    # Accumulation
-    var delta = initTable[N, float]()
-    for n in g.adj.keys:
-      delta[n] = 0.0
-    while stack.len > 0:
-      let w = stack.pop()
-      for v in pred[w]:
-        delta[v] += (sigma[v] / sigma[w]) * (1.0 + delta[w])
-      if w != s:
-        result[w] += delta[w]
+  ## Compute betweenness centrality for all nodes using Brandes' algorithm
+  ## (U. Brandes, "A faster algorithm for betweenness centrality", J. Math.
+  ## Sociol. 25(2), 2001) with unweighted BFS; self-loops are ignored.
+  ## ``normalized`` divides the sum over ordered pairs by ``(n-1)(n-2)``
+  ## when ``n > 2`` (values unchanged for ``n <= 2``); otherwise each
+  ## unordered pair is counted once (sum divided by 2), as in NetworkX with
+  ## ``endpoints=False``. O(VE) time, O(V + E) space on int-indexed arrays.
+  let (nodes, index) = indexNodes(g.adj)
+  let n = nodes.len
+  let c = toCsr(g.adj, index)
+  var bc = newSeq[float](n)
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(c, w, s, countPaths = true)
+    accumulateBetweenness(c, w, bc)
 
   # Undirected: each pair (s,t) counted twice
   if normalized:
-    let n = g.numberOfNodes()
     if n > 2:
       let norm = 1.0 / (float(n - 1) * float(n - 2))
-      for node in result.keys:
-        result[node] *= norm
+      for x in bc.mitems:
+        x *= norm
   else:
-    for node in result.keys:
-      result[node] /= 2.0
+    for x in bc.mitems:
+      x /= 2.0
+  nodeTable(nodes, bc)
 
 # =============================================================================
 # PageRank
@@ -253,65 +339,68 @@ proc pageRank*[N](g: Graph[N], alpha: float = 0.85, maxIter: int = 100,
 
 proc hits*[N](g: DiGraph[N], maxIter: int = 100,
               tol: float = 1.0e-8): (Table[N, float], Table[N, float]) =
-  ## Compute HITS hubs and authorities for a directed graph.
-  ## Returns ``(hubs, authorities)``.
+  ## Compute HITS hubs and authorities for a directed graph by power
+  ## iteration from all-ones vectors (Kleinberg, J. ACM 46(5), 1999).
+  ## Each sweep sets ``auth(v) = sum hub(u) for u -> v``, then
+  ## ``hub(u) = sum auth(v) for u -> v`` with the new authorities, and
+  ## rescales both to sum 1 (NetworkX convention). Stops when the summed L1
+  ## change of both vectors is below ``tol`` or after ``maxIter`` sweeps;
+  ## ``maxIter = 0`` returns all ones. Returns ``(hubs, authorities)``.
+  ## O(maxIter (V + E)) time on int-indexed CSR arrays.
   let n = g.numberOfNodes()
   if n == 0:
     return (initTable[N, float](), initTable[N, float]())
 
-  var nodeList = newSeqOfCap[N](n)
-  for node in g.adj.keys:
-    nodeList.add(node)
-
-  var hubs = initTable[N, float]()
-  var auths = initTable[N, float]()
-  var newAuths = initTable[N, float]()
-  var newHubs = initTable[N, float]()
-  for node in nodeList:
-    hubs[node] = 1.0
-    auths[node] = 1.0
-    newAuths[node] = 0.0
-    newHubs[node] = 0.0
+  let (nodes, index) = indexNodes(g.adj)
+  let succ = toCsr(g.adj, index)
+  let pred = toCsr(g.pred, index)
+  var hubs = newSeq[float](n)
+  var auths = newSeq[float](n)
+  var newAuths = newSeq[float](n)
+  var newHubs = newSeq[float](n)
+  for i in 0 ..< n:
+    hubs[i] = 1.0
+    auths[i] = 1.0
 
   for _ in 0 ..< maxIter:
-    for node in nodeList:
-      newAuths[node] = 0.0
-      newHubs[node] = 0.0
-
     # Authority update: auth(v) = sum(hub(u) for u -> v)
-    for node in nodeList:
-      for pred in g.pred[node].keys:
-        newAuths[node] += hubs[pred]
+    for i in 0 ..< n:
+      var a = 0.0
+      for e in pred.off[i] ..< pred.off[i + 1]:
+        a += hubs[pred.nbr[e]]
+      newAuths[i] = a
 
     # Hub update: hub(u) = sum(auth(v) for u -> v)
-    for node in nodeList:
-      for succ in g.adj[node].keys:
-        newHubs[node] += newAuths[succ]
+    for i in 0 ..< n:
+      var h = 0.0
+      for e in succ.off[i] ..< succ.off[i + 1]:
+        h += newAuths[succ.nbr[e]]
+      newHubs[i] = h
 
     # Normalize by L1 norm (sum = 1) to match NetworkX convention
     var authNorm = 0.0
     var hubNorm = 0.0
-    for node in nodeList:
-      authNorm += newAuths[node]
-      hubNorm += newHubs[node]
+    for i in 0 ..< n:
+      authNorm += newAuths[i]
+      hubNorm += newHubs[i]
     if authNorm > 0:
-      for node in nodeList:
-        newAuths[node] /= authNorm
+      for i in 0 ..< n:
+        newAuths[i] /= authNorm
     if hubNorm > 0:
-      for node in nodeList:
-        newHubs[node] /= hubNorm
+      for i in 0 ..< n:
+        newHubs[i] /= hubNorm
 
     # Check convergence
     var diff = 0.0
-    for node in nodeList:
-      diff += abs(newAuths[node] - auths[node])
-      diff += abs(newHubs[node] - hubs[node])
+    for i in 0 ..< n:
+      diff += abs(newAuths[i] - auths[i])
+      diff += abs(newHubs[i] - hubs[i])
     swap(auths, newAuths)
     swap(hubs, newHubs)
     if diff < tol:
       break
 
-  result = (hubs, auths)
+  result = (nodeTable(nodes, hubs), nodeTable(nodes, auths))
 
 # =============================================================================
 # Eigenvector centrality
@@ -319,44 +408,48 @@ proc hits*[N](g: DiGraph[N], maxIter: int = 100,
 
 proc eigenvectorCentrality*[N](g: Graph[N], maxIter: int = 100,
                                 tol: float = 1.0e-6): Table[N, float] =
-  ## Compute eigenvector centrality for an undirected graph via power iteration.
+  ## Compute eigenvector centrality for an undirected graph via power
+  ## iteration ``x <- A x`` from the uniform vector ``1/n``, rescaling to max
+  ## 1 each step (a self-loop contributes ``x(v)`` once). Stops when the L1
+  ## change is below ``tol`` or after ``maxIter`` steps; ``maxIter = 0``
+  ## returns ``1/n`` everywhere. O(maxIter (V + E)) time on CSR arrays.
+  ## Reference: P. Bonacich, "Factoring and weighting approaches to status
+  ## scores and clique identification", J. Math. Sociol. 2(1), 1972.
   let n = g.numberOfNodes()
   if n == 0:
     return initTable[N, float]()
 
-  var nodeList = newSeqOfCap[N](n)
-  for node in g.adj.keys:
-    nodeList.add(node)
-
-  result = initTable[N, float]()
-  var newVals = initTable[N, float]()
-  for node in nodeList:
-    result[node] = 1.0 / float(n)
-    newVals[node] = 0.0
+  let (nodes, index) = indexNodes(g.adj)
+  let c = toCsr(g.adj, index)
+  var vals = newSeq[float](n)
+  var newVals = newSeq[float](n)
+  for i in 0 ..< n:
+    vals[i] = 1.0 / float(n)
 
   for _ in 0 ..< maxIter:
-    for node in nodeList:
+    for i in 0 ..< n:
       var s = 0.0
-      for neighbor in g.adj[node].keys:
-        s += result[neighbor]
-      newVals[node] = s
+      for e in c.off[i] ..< c.off[i + 1]:
+        s += vals[c.nbr[e]]
+      newVals[i] = s
 
     # Normalize by max value
     var maxVal = 0.0
-    for node in nodeList:
-      if abs(newVals[node]) > maxVal:
-        maxVal = abs(newVals[node])
+    for i in 0 ..< n:
+      if abs(newVals[i]) > maxVal:
+        maxVal = abs(newVals[i])
     if maxVal > 0:
-      for node in nodeList:
-        newVals[node] /= maxVal
+      for i in 0 ..< n:
+        newVals[i] /= maxVal
 
     # Check convergence
     var diff = 0.0
-    for node in nodeList:
-      diff += abs(newVals[node] - result[node])
-    swap(result, newVals)
+    for i in 0 ..< n:
+      diff += abs(newVals[i] - vals[i])
+    swap(vals, newVals)
     if diff < tol:
       break
+  nodeTable(nodes, vals)
 
 # =============================================================================
 # Katz centrality
@@ -367,34 +460,34 @@ proc katzCentrality*[N](g: Graph[N], alpha: float = 0.1,
                          maxIter: int = 1000,
                          tol: float = 1.0e-6): Table[N, float] =
   ## Compute Katz centrality for an undirected graph.
-  ## ``C_katz(i) = alpha * sum(A_ij * C_katz(j)) + beta``.
+  ## ``C_katz(i) = alpha * sum(A_ij * C_katz(j)) + beta``, iterated from 0
+  ## (Jacobi) until the L1 change is below ``tol`` or ``maxIter`` steps; no
+  ## final normalization. O(maxIter (V + E)) time on CSR arrays.
+  ## Reference: L. Katz, "A new status index derived from sociometric
+  ## analysis", Psychometrika 18(1), 1953.
   let n = g.numberOfNodes()
   if n == 0:
     return initTable[N, float]()
 
-  var nodeList = newSeqOfCap[N](n)
-  for node in g.adj.keys:
-    nodeList.add(node)
-
-  result = initTable[N, float]()
-  var newVals = initTable[N, float]()
-  for node in nodeList:
-    result[node] = 0.0
-    newVals[node] = 0.0
+  let (nodes, index) = indexNodes(g.adj)
+  let c = toCsr(g.adj, index)
+  var vals = newSeq[float](n)
+  var newVals = newSeq[float](n)
 
   for _ in 0 ..< maxIter:
-    for node in nodeList:
+    for i in 0 ..< n:
       var s = beta
-      for neighbor in g.adj[node].keys:
-        s += alpha * result[neighbor]
-      newVals[node] = s
+      for e in c.off[i] ..< c.off[i + 1]:
+        s += alpha * vals[c.nbr[e]]
+      newVals[i] = s
 
     var diff = 0.0
-    for node in nodeList:
-      diff += abs(newVals[node] - result[node])
-    swap(result, newVals)
+    for i in 0 ..< n:
+      diff += abs(newVals[i] - vals[i])
+    swap(vals, newVals)
     if diff < tol:
       break
+  nodeTable(nodes, vals)
 
 # =============================================================================
 # Harmonic centrality
@@ -404,6 +497,10 @@ proc harmonicCentrality*[N](g: Graph[N]): Table[N, float] =
   ## Compute harmonic centrality for all nodes.
   ## H(u) = sum(1/d(u,v) for all reachable v != u) / (n-1)
   ## Handles disconnected graphs naturally (unreachable nodes contribute 0).
+  ## O(V(V + E)) time with one BFS per node; the sum is taken per distance
+  ## level as ``count(d) / d``. References: M. Marchiori & V. Latora,
+  ## "Harmony in the small-world", Physica A 285, 2000; P. Boldi &
+  ## S. Vigna, "Axioms for centrality", Internet Mathematics 10, 2014.
   let n = g.numberOfNodes()
   result = initTable[N, float]()
   if n <= 1:
@@ -411,56 +508,46 @@ proc harmonicCentrality*[N](g: Graph[N]): Table[N, float] =
       result[node] = 0.0
     return
   let norm = 1.0 / float(n - 1)
-  for source in g.nodes:
-    var dist = initTable[N, int]()
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let current = queue.popFirst()
-      let cd = dist[current]
-      for neighbor in g.neighbors(current):
-        if neighbor notin dist:
-          dist[neighbor] = cd + 1
-          queue.addLast(neighbor)
+  let (nodes, index) = indexNodes(g.adj)
+  let c = toCsr(g.adj, index)
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(c, w, s, countPaths = false)
     var harmSum = 0.0
-    for node, d in dist:
-      if node != source and d > 0:
-        harmSum += 1.0 / float(d)
-    result[source] = harmSum * norm
+    var i = 1
+    while i < w.order.len:
+      let d = w.dist[w.order[i]]
+      var j = i + 1
+      while j < w.order.len and w.dist[w.order[j]] == d:
+        inc j
+      harmSum += float(j - i) / float(d)
+      i = j
+    result[nodes[s]] = harmSum * norm
 
 proc harmonicCentrality*[N](g: DiGraph[N]): Table[N, float] =
   ## Compute harmonic centrality for all nodes in a directed graph.
   ## H(u) = sum(1/d(v,u) for all v that can reach u) / (n-1)
+  ## O(V(V + E)) time: one forward BFS per source, accumulated per target.
+  ## Reference: Boldi & Vigna, "Axioms for centrality", 2014.
   let n = g.numberOfNodes()
   result = initTable[N, float]()
   if n <= 1:
     for node in g.nodes:
       result[node] = 0.0
     return
-  # For each source, BFS gives distances to all reachable nodes.
-  # For harmonic centrality of v, we need sum(1/d(u,v)) from all u.
-  # So we accumulate contributions from each source's BFS.
-  for node in g.nodes:
-    result[node] = 0.0
   let norm = 1.0 / float(n - 1)
-  for source in g.nodes:
-    var dist = initTable[N, int]()
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let current = queue.popFirst()
-      let cd = dist[current]
-      for neighbor in g.neighbors(current):
-        if neighbor notin dist:
-          dist[neighbor] = cd + 1
-          queue.addLast(neighbor)
-    for target, d in dist:
-      if target != source and d > 0:
-        result[target] += 1.0 / float(d)
-  for node in g.nodes:
-    result[node] *= norm
+  let (nodes, index) = indexNodes(g.adj)
+  let c = toCsr(g.adj, index)
+  var acc = newSeq[float](n)
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(c, w, s, countPaths = false)
+    for i in 1 ..< w.order.len:
+      let t = w.order[i]
+      acc[t] += 1.0 / float(w.dist[t])
+  for x in acc.mitems:
+    x *= norm
+  result = nodeTable(nodes, acc)
 
 # =============================================================================
 # Edge Betweenness Centrality (#121)
@@ -468,103 +555,59 @@ proc harmonicCentrality*[N](g: DiGraph[N]): Table[N, float] =
 
 proc edgeBetweennessCentrality*[N](g: Graph[N], normalized: bool = true): Table[(N, N), float] =
   ## Compute edge betweenness centrality for all edges.
-  ## Uses Brandes' algorithm adapted for edges.
+  ## Uses Brandes' algorithm adapted for edges (unweighted BFS). Both
+  ## orientations ``(u, v)`` and ``(v, u)`` are keys; ``(u, v)`` accumulates
+  ## the shortest paths that traverse the edge from ``u`` to ``v`` (equal to
+  ## the reverse direction up to rounding). ``normalized`` divides by
+  ## ``n(n-1)`` when ``n > 1``; otherwise values are halved. Self-loops
+  ## get 0. O(VE) time on int-indexed CSR arrays. References: Michelle
+  ## Girvan and Mark Newman, "Community structure in social and biological
+  ## networks", PNAS 99(12), 2002; Ulrik Brandes, "On variants of
+  ## shortest-path betweenness centrality and their generic computation",
+  ## Social Networks 30(2), 2008.
   result = initTable[(N, N), float]()
   for (u, v) in g.edges:
     result[(u, v)] = 0.0
     result[(v, u)] = 0.0
-  let n = g.numberOfNodes()
-  for source in g.nodes:
-    var stack = newSeq[N]()
-    var pred = initTable[N, seq[N]]()
-    for node in g.nodes:
-      pred[node] = newSeq[N]()
-    var sigma = initTable[N, float]()
-    var dist = initTable[N, int]()
-    for node in g.nodes:
-      sigma[node] = 0.0
-      dist[node] = -1
-    sigma[source] = 1.0
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let v = queue.popFirst()
-      stack.add(v)
-      for w in g.neighbors(v):
-        if dist[w] < 0:
-          queue.addLast(w)
-          dist[w] = dist[v] + 1
-        if dist[w] == dist[v] + 1:
-          sigma[w] += sigma[v]
-          pred[w].add(v)
-    var delta = initTable[N, float]()
-    for node in g.nodes:
-      delta[node] = 0.0
-    for i in countdown(stack.len - 1, 0):
-      let w = stack[i]
-      let coeff = (1.0 + delta[w]) / sigma[w]
-      for v in pred[w]:
-        let c = sigma[v] * coeff
-        if (v, w) in result:
-          result[(v, w)] += c
-        elif (w, v) in result:
-          result[(w, v)] += c
-        delta[v] += c
+  let (nodes, index) = indexNodes(g.adj)
+  let n = nodes.len
+  let c = toCsr(g.adj, index)
+  # arcScore[e] for arc e = (x -> v) in row x belongs to the key (v, x).
+  var arcScore = newSeq[float](c.nbr.len)
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(c, w, s, countPaths = true)
+    accumulateDependencies(c, w, [], arcScore, trackArcs = true)
   # Normalize: each edge counted from both endpoints
-  if normalized and n > 1:
-    let norm = 1.0 / float(n * (n - 1))
-    for key in result.keys:
-      result[key] *= norm
-  else:
-    for key in result.keys:
-      result[key] *= 0.5
+  let scale = if normalized and n > 1: 1.0 / float(n * (n - 1)) else: 0.5
+  for x in 0 ..< n:
+    for e in c.off[x] ..< c.off[x + 1]:
+      result[(nodes[c.nbr[e]], nodes[x])] = arcScore[e] * scale
 
 proc edgeBetweennessCentrality*[N](g: DiGraph[N], normalized: bool = true): Table[(N, N), float] =
-  ## Compute edge betweenness centrality for a directed graph.
+  ## Compute edge betweenness centrality for a directed graph (unweighted
+  ## Brandes). ``normalized`` divides by ``n(n-1)`` when ``n > 1``;
+  ## otherwise raw pair counts are returned. O(VE) time on CSR arrays.
+  ## References: Girvan & Newman, PNAS 2002; Brandes, Social Networks 2008.
   result = initTable[(N, N), float]()
   for (u, v) in g.edges:
     result[(u, v)] = 0.0
-  let n = g.numberOfNodes()
-  for source in g.nodes:
-    var stack = newSeq[N]()
-    var pred = initTable[N, seq[N]]()
-    for node in g.nodes:
-      pred[node] = newSeq[N]()
-    var sigma = initTable[N, float]()
-    var dist = initTable[N, int]()
-    for node in g.nodes:
-      sigma[node] = 0.0
-      dist[node] = -1
-    sigma[source] = 1.0
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let v = queue.popFirst()
-      stack.add(v)
-      for w in g.neighbors(v):
-        if dist[w] < 0:
-          queue.addLast(w)
-          dist[w] = dist[v] + 1
-        if dist[w] == dist[v] + 1:
-          sigma[w] += sigma[v]
-          pred[w].add(v)
-    var delta = initTable[N, float]()
-    for node in g.nodes:
-      delta[node] = 0.0
-    for i in countdown(stack.len - 1, 0):
-      let w = stack[i]
-      let coeff = (1.0 + delta[w]) / sigma[w]
-      for v in pred[w]:
-        let c = sigma[v] * coeff
-        if (v, w) in result:
-          result[(v, w)] += c
-        delta[v] += c
-  if normalized and n > 1:
-    let norm = 1.0 / float(n * (n - 1))
-    for key in result.keys:
-      result[key] *= norm
+  let (nodes, index) = indexNodes(g.adj)
+  let n = nodes.len
+  let succ = toCsr(g.adj, index)
+  let pred = toCsr(g.pred, index)
+  # arcScore[e] for in-arc e = (v -> x) in pred row x belongs to (v, x).
+  var arcScore = newSeq[float](pred.nbr.len)
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(succ, w, s, countPaths = true)
+    accumulateDependencies(pred, w, [], arcScore, trackArcs = true)
+  let scaled = normalized and n > 1
+  let norm = if scaled: 1.0 / float(n * (n - 1)) else: 1.0
+  for x in 0 ..< n:
+    for e in pred.off[x] ..< pred.off[x + 1]:
+      result[(nodes[pred.nbr[e]], nodes[x])] =
+        if scaled: arcScore[e] * norm else: arcScore[e]
 
 # =============================================================================
 # Load Centrality (#121)
@@ -572,49 +615,32 @@ proc edgeBetweennessCentrality*[N](g: DiGraph[N], normalized: bool = true): Tabl
 
 proc loadCentrality*[N](g: Graph[N], normalized: bool = true): Table[N, float] =
   ## Compute load centrality (Newman's variant of betweenness).
-  ## Counts the fraction of shortest paths through each node.
-  result = initTable[N, float]()
-  for node in g.nodes:
-    result[node] = 0.0
-  let n = g.numberOfNodes()
-  for source in g.nodes:
-    var stack = newSeq[N]()
-    var pred = initTable[N, seq[N]]()
-    var sigma = initTable[N, float]()
-    var dist = initTable[N, int]()
-    for node in g.nodes:
-      pred[node] = newSeq[N]()
-      sigma[node] = 0.0
-      dist[node] = -1
-    sigma[source] = 1.0
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let v = queue.popFirst()
-      stack.add(v)
-      for w in g.neighbors(v):
-        if dist[w] < 0:
-          queue.addLast(w)
-          dist[w] = dist[v] + 1
-        if dist[w] == dist[v] + 1:
-          sigma[w] += sigma[v]
-          pred[w].add(v)
-    var delta = initTable[N, float]()
-    for node in g.nodes:
-      delta[node] = 0.0
-    for i in countdown(stack.len - 1, 0):
-      let w = stack[i]
-      let coeff = (1.0 + delta[w]) / sigma[w]
-      for v in pred[w]:
-        delta[v] += sigma[v] * coeff
-    for node in g.nodes:
-      if node != source:
-        result[node] += delta[node]
+  ## Counts the fraction of shortest paths through each node; computed with
+  ## the Brandes recursion over ordered source/target pairs, so it equals
+  ## betweenness without the halving (it does not use Goh et al.'s
+  ## equal-split-among-predecessors rule, so it can differ from NetworkX
+  ## ``load_centrality`` on graphs with unequal predecessor path counts).
+  ## ``normalized`` divides by ``(n-1)(n-2)`` when ``n > 2``. O(VE) time on
+  ## int-indexed CSR arrays. References: K.-I. Goh, B. Kahng & D. Kim,
+  ## "Universal behavior of load distribution in scale-free networks",
+  ## Phys. Rev. Lett. 87, 2001; Brandes, Social Networks 30(2), 2008.
+  let (nodes, index) = indexNodes(g.adj)
+  let n = nodes.len
+  let c = toCsr(g.adj, index)
+  var load = newSeq[float](n)
+  var unusedArcs: seq[float]
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(c, w, s, countPaths = true)
+    accumulateDependencies(c, w, [], unusedArcs, trackArcs = false)
+    for i in 1 ..< w.order.len:
+      let x = w.order[i]
+      load[x] += w.delta[x]
   if normalized and n > 2:
     let norm = 1.0 / float((n - 1) * (n - 2))
-    for node in g.nodes:
-      result[node] *= norm
+    for x in load.mitems:
+      x *= norm
+  nodeTable(nodes, load)
 
 # =============================================================================
 # Subgraph Centrality (#121)
@@ -816,59 +842,39 @@ proc globalReachingCentrality*[N](g: DiGraph[N]): float =
 
 proc percolationCentrality*[N](g: Graph[N], states: Table[N, float] = initTable[N, float]()): Table[N, float] =
   ## Compute percolation centrality.
-  ## Uses the fraction of "percolated" paths through each node.
-  ## If states not provided, uses uniform state = 1/n.
+  ## Uses the fraction of "percolated" paths through each node: a Brandes
+  ## accumulation in which each target ``w`` weighs its paths by
+  ## ``states[w]``, divided by ``n - 2``. If states not provided, uses
+  ## uniform state = 1/n; otherwise every node needs a state (``KeyError``).
+  ## Graphs with ``n <= 2`` give 0. O(VE) time on int-indexed CSR arrays.
+  ## Reference: M. Piraveenan, M. Prokopenko & L. Hossain, "Percolation
+  ## centrality: quantifying graph-theoretic impact of nodes during
+  ## percolation in networks", PLoS ONE 8(1), 2013.
   result = initTable[N, float]()
   let n = g.numberOfNodes()
   if n <= 2:
     for node in g.nodes:
       result[node] = 0.0
     return
-  var nodeStates = states
-  if nodeStates.len == 0:
-    let s = 1.0 / float(n)
-    for node in g.nodes:
-      nodeStates[node] = s
-  for node in g.nodes:
-    result[node] = 0.0
-  for source in g.nodes:
-    var stack = newSeq[N]()
-    var pred = initTable[N, seq[N]]()
-    var sigma = initTable[N, float]()
-    var dist = initTable[N, int]()
-    for node in g.nodes:
-      pred[node] = newSeq[N]()
-      sigma[node] = 0.0
-      dist[node] = -1
-    sigma[source] = 1.0
-    dist[source] = 0
-    var queue = initDeque[N]()
-    queue.addLast(source)
-    while queue.len > 0:
-      let v = queue.popFirst()
-      stack.add(v)
-      for w in g.neighbors(v):
-        if dist[w] < 0:
-          queue.addLast(w)
-          dist[w] = dist[v] + 1
-        if dist[w] == dist[v] + 1:
-          sigma[w] += sigma[v]
-          pred[w].add(v)
-    var delta = initTable[N, float]()
-    for node in g.nodes:
-      delta[node] = 0.0
-    for i in countdown(stack.len - 1, 0):
-      let w = stack[i]
-      let coeff = (nodeStates[w] + delta[w]) / sigma[w]
-      for v in pred[w]:
-        delta[v] += sigma[v] * coeff
-    for node in g.nodes:
-      if node != source:
-        result[node] += delta[node]
+  let (nodes, index) = indexNodes(g.adj)
+  let c = toCsr(g.adj, index)
+  var nodeStates = newSeq[float](n)
+  for i in 0 ..< n:
+    nodeStates[i] = if states.len == 0: 1.0 / float(n) else: states[nodes[i]]
+  var perc = newSeq[float](n)
+  var unusedArcs: seq[float]
+  var w = initBrandesWork(n)
+  for s in 0 ..< n:
+    bfsFrom(c, w, s, countPaths = true)
+    accumulateDependencies(c, w, nodeStates, unusedArcs, trackArcs = false)
+    for i in 1 ..< w.order.len:
+      let x = w.order[i]
+      perc[x] += w.delta[x]
   # Normalize
   let norm = 1.0 / float(n - 2)
-  for node in g.nodes:
-    result[node] *= norm
+  for x in perc.mitems:
+    x *= norm
+  result = nodeTable(nodes, perc)
 
 # =============================================================================
 # Second Order Centrality (#121)

@@ -76,6 +76,9 @@ jobs:
       - name: Run public API documentation example
         run: nim c -r --threads:on --hints:off -p:src --nimcache:build/nimcache/library_improvements -o:build/library_improvements examples/library_improvements.nim
 
+      - name: Run research algorithms example
+        run: nim c -r --threads:on --hints:off -p:src --nimcache:build/nimcache/research_algorithms -o:build/research_algorithms examples/research_algorithms.nim
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -89,3 +92,16 @@ jobs:
       - name: Build API documentation without diagnostics
         if: matrix.os == 'ubuntu-latest' && matrix.nim == 'stable'
         run: nimble docs
+
+  visualizer:
+    name: visualizer (node --test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+
+      - name: Test interactive algorithm visualizer
+        run: node --test docs/visualizer/tests/*.test.mjs

@@ -3,7 +3,7 @@
 ## Project Overview
 NimNet is a network science library for Nim, inspired by Python's NetworkX.
 It provides graph data structures (Graph, DiGraph) with adjacency map internals,
-61 algorithm modules, 21 generator modules, 13 I/O formats, a builder DSL,
+71 algorithm modules, 21 generator modules, 13 I/O formats, a builder DSL,
 built-in datasets, and graph operators.
 
 ## Architecture
@@ -64,7 +64,7 @@ src/nimnet.nim               → Main re-export module
 src/nimnet/types.nim         → Core types (EdgeAttr, NodeAttr), exceptions
 src/nimnet/graph.nim         → Undirected Graph[N]
 src/nimnet/digraph.nim       → Directed DiGraph[N]
-src/nimnet/algorithms/       → 61 algorithm submodules
+src/nimnet/algorithms/       → 71 algorithm submodules
   traversal.nim              → BFS, DFS
   shortest_paths.nim         → Dijkstra, Bellman-Ford, A*
   components.nim             → Connected/strongly connected components
@@ -79,7 +79,7 @@ src/nimnet/algorithms/       → 61 algorithm submodules
   all_pairs_shortest.nim     → Floyd-Warshall, Johnson's algorithm
   connectivity.nim           → Node/edge connectivity, resilience
   isomorphism.nim            → VF2 graph isomorphism
-  planarity.nim              → Planarity testing (simplified)
+  planarity.nim              → LR planarity test, PlanarEmbedding, Kuratowski subgraph
   tsp.nim                    → TSP heuristics (nearest neighbor, greedy, 2-opt)
   min_cost_flow.nim          → Minimum cost flow
   tree_decomposition.nim     → Treewidth upper bound
@@ -126,6 +126,16 @@ src/nimnet/algorithms/       → 61 algorithm submodules
   structural_holes.nim       → Constraint, effective size, efficiency
   swaps.nim                  → Edge swaps (degree-preserving)
   tournament.nim             → Tournament testing, Hamiltonian path
+  assignment.nim             → Linear sum assignment, min-weight full bipartite matching
+  infomap.nim                → Map equation, Infomap communities
+  densest.nim                → Densest subgraph (Charikar, Greedy++, FISTA, exact)
+  hyperanf.nim               → HyperANF neighbourhood function, effective diameter
+  bmssp.nim                  → BMSSP sorting-barrier SSSP (Duan et al. 2025)
+  local_clustering.nim       → ACL push PPR, heat kernel, sweep cut, local clusters
+  random_walks.nim           → Alias tables, DeepWalk/node2vec walks, RWR
+  approx_centrality.nim      → Sampling-based betweenness/closeness
+  branchings.nim             → Edmonds/Tarjan optimum branchings, arborescences
+  feedback_arc_set.nim       → Eades-Lin-Smyth and exact feedback arc sets
 src/nimnet/generators/       → 21 generator submodules
   classic.nim                → Complete, cycle, path, star, wheel, grid, barbell, lollipop, ladder, etc.
   random.nim                 → Erdős-Rényi, Barabási-Albert, Watts-Strogatz, regular, SBM
@@ -200,6 +210,7 @@ tests/                       → Test files
 - Set `NIMNET_TESTS=tgraph,tdigraph` to select exact test basenames; unknown names fail
 - Test executables are in `build/tests`; coverage executables are in `build/coverage_tests`
 - Tooling checks: `python -m unittest discover -s tests -p test_tooling.py`
+- Visualizer (static JS under `docs/visualizer/`, no build step): `node --test docs/visualizer/tests/*.test.mjs`; see `docs/visualizer/README.md` to add an algorithm
 - Every public proc MUST have corresponding tests
 - Use `suite` and `test` blocks, `check` for assertions, `expect` for exceptions
 

@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Improvement Backlog
-nav_order: 3
+nav_order: 6
 ---
 
 # Library improvement backlog

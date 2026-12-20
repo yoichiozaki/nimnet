@@ -32,9 +32,10 @@ jobs:
         run: |
           lcov --capture --directory build/nimcache_cov --output-file coverage_raw.info \
             --ignore-errors inconsistent,gcov,mismatch --rc geninfo_unexecuted_blocks=1
-          lcov --extract coverage_raw.info "$(pwd)/src/*" --output-file coverage.info
+          lcov --extract coverage_raw.info "$(pwd)/src/*" --output-file coverage.info \
+            --ignore-errors inconsistent,inconsistent
           test -s coverage.info
-          lcov --summary coverage.info
+          lcov --summary coverage.info --ignore-errors inconsistent,inconsistent
 
       - name: Validate coverage and generate badge
         run: python tools/coverage_badge.py coverage.info docs/badges/coverage.json
