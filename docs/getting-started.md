@@ -9,19 +9,39 @@ nav_order: 2
 ## Installation
 
 ```bash
-nimble install "https://github.com/yoichiozaki/nimnet@1.1.0"
+nimble install "https://github.com/yoichiozaki/nimnet@2.0.0"
 ```
 
 NimNet is not yet listed in the official Nimble package index. Use the GitHub
 URL directly, or add it to your `.nimble` file:
 
 ```nim
-requires "https://github.com/yoichiozaki/nimnet >= 1.1.0"
+requires "https://github.com/yoichiozaki/nimnet >= 2.0.0"
 ```
 
 ## Requirements
 
 - Nim >= 2.0.0
+
+## Upgrading from 1.x
+
+NimNet 2.0.0 keeps the same minimum Nim version. Check these calls before
+upgrading:
+
+- `minimumCycleBasis(g)` now minimizes total edge weight. Pass
+  `weighted = false` to minimize the number of edges instead.
+- `steinerTree` uses edge weights and raises `NimNetNoPath` if terminals
+  are disconnected. Use unit weights for the unweighted approximation.
+- Supply distinct source and sink nodes to `maximumFlow` and related calls
+  to avoid `NimNetError`. Unknown `greedyColor` strategies raise `ValueError`.
+- Check `isPlanar(g)` before `planarLayout(g)` and `isChordal(g)` before
+  `chordalGraphCliques(g)` if the input is not guaranteed to qualify.
+- Recheck saved partitions: Leiden now performs refinement, and Girvan-Newman
+  uses edge betweenness across all sources.
+
+See the [changelog](https://github.com/yoichiozaki/nimnet/blob/main/CHANGELOG.md)
+for the full list and the [example](https://github.com/yoichiozaki/nimnet/blob/main/examples/research_algorithms.nim)
+for the new APIs.
 
 ## Your first graph
 

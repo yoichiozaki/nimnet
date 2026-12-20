@@ -137,6 +137,19 @@ suite "Graph utilities (#141)":
     let order = reverseCuthillMckeeOrdering(g)
     check order.len == 4
 
+  test "reverse Cuthill-McKee keeps disconnected components in contiguous blocks":
+    var g = newGraph[int]()
+    g.addEdgesFrom([(0, 1), (1, 2), (3, 4), (4, 5), (5, 3)])
+    g.addNode(6)
+    let order = reverseCuthillMckeeOrdering(g)
+    check order.len == 7
+    check order.toHashSet == g.nodeSeq.toHashSet
+    var boundaries = 0
+    for (a, b) in pairwiseIter(order):
+      if a div 3 != b div 3:
+        inc boundaries
+    check boundaries == 2
+
 # ===========================================================================
 # #153 — Convert extensions
 # ===========================================================================
@@ -607,6 +620,31 @@ suite "Spectral & Linear Algebra (#151)":
 # #152 — Layout algorithms
 # ===========================================================================
 suite "Layout algorithms (#152)":
+  test "shell radii respect empty layers and default to one circle":
+    let g = pathGraph(4)
+    let single = shellLayout(g)
+    let layered = shellLayout(g, @[@[0, 1], newSeq[int](), @[2, 3]])
+    for node in g.nodes:
+      let (x, y) = single[node]
+      check abs(x*x + y*y - 1.0) < 1e-10
+      let (u, v) = layered[node]
+      let radius = if node < 2: 1.0 else: 3.0
+      check abs(u*u + v*v - radius*radius) < 1e-10
+
+  test "horizontal layouts honor scale, translation and singleton layers":
+    let g = pathGraph(3)
+    let pos = bipartiteLayout(g, toHashSet([1]), align = "horizontal",
+                              center = (4.0, 5.0), scale = 2.0)
+    check pos[1] == (4.0, 7.0)
+    check toHashSet([pos[0], pos[2]]) == toHashSet([(2.0, 3.0), (6.0, 3.0)])
+    let layers = @[@[0, 2], @[1]]
+    let vertical = multipartiteLayout(g, layers, scale = 2.0)
+    let horizontal = multipartiteLayout(g, layers, align = "horizontal", scale = 2.0)
+    for node in g.nodes:
+      check horizontal[node] == (vertical[node].y, vertical[node].x)
+    check horizontal[1] == (0.0, 2.0)
+    check multipartiteLayout(g, @[]).len == 0
+
   test "spectralLayout":
     var g = newGraph[int]()
     g.addEdge(0, 1)

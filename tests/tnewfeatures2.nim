@@ -268,6 +268,15 @@ suite "Tournament (#112)":
 # ============================================================================
 
 suite "Edge Swaps (#113)":
+  test "connected swaps keep a cycle connected and preserve every degree":
+    var g = cycleGraph(12)
+    connectedDoubleEdgeSwap(g, nswap = 30, seed = 42)
+    check components.isConnected(g)
+    check g.numberOfEdges() == 12
+    for node in 0 ..< 12:
+      check g.degree(node) == 2
+      check not g.hasEdge(node, node)
+
   test "double edge swap preserves degree":
     var g = newGraph[int]()
     g.addEdgesFrom(@[(1, 2), (2, 3), (3, 4), (4, 1)])
@@ -365,8 +374,11 @@ suite "Polynomials (#116)":
   test "non-randomness":
     var g = newGraph[int]()
     g.addEdgesFrom(@[(1, 2), (2, 3), (3, 1)])
-    let (nr, eigenval) = nonRandomness(g)
-    check nr >= 0.0 or nr < 0.0  # Just check it returns
+    let (nr, scale) = nonRandomness(g)
+    check nr == 1.0
+    check scale == 1.0 / 3.0
+    check nonRandomness(pathGraph(4)) == (0.0, 0.0)
+    check nonRandomness(newGraph[int]()) == (0.0, 0.0)
 
 # ============================================================================
 # Issue #117: Network Flow Extensions
@@ -468,6 +480,17 @@ suite "Leiden (#105)":
 # ============================================================================
 
 suite "Extended Communities (#123)":
+  test "Girvan-Newman separates two triangles at their bridge without mutating the input":
+    var g = newGraph[int]()
+    g.addEdgesFrom([(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 5), (5, 3)])
+    let partition = girvanNewman(g)
+    check partition.len == 2
+    check toHashSet([0, 1, 2]) in partition
+    check toHashSet([3, 4, 5]) in partition
+    check girvanNewman(g, k = 7).len == 6
+    check g.numberOfEdges() == 7
+    check g.hasEdge(2, 3)
+
   test "kernighan-lin bisection":
     var g = newGraph[int]()
     g.addEdgesFrom(@[(1, 2), (2, 3), (3, 1)])
@@ -611,6 +634,43 @@ suite "Extended Clique (#130)":
 # ============================================================================
 
 suite "Extended Properties (#131)":
+  test "strong regularity and distance regularity distinguish regular graphs":
+    let petersen = petersenGraph()
+    check isStronglyRegular(petersen)
+    check isDistanceRegular(petersen)
+    let hexagon = cycleGraph(6)
+    check not isStronglyRegular(hexagon)
+    check isDistanceRegular(hexagon)
+    var prism = newGraph[int]()
+    prism.addEdgesFrom([(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3),
+                        (0, 3), (1, 4), (2, 5)])
+    check isKRegular(prism, 3)
+    check not isStronglyRegular(prism)
+    check not isDistanceRegular(prism)
+    check not isStronglyRegular(pathGraph(4))
+    check not isDistanceRegular(pathGraph(4))
+
+  test "threshold graphs allow alternating isolated and dominating vertices":
+    var g = newGraph[int]()
+    g.addEdgesFrom([(0, 1), (0, 3), (1, 3), (2, 3)])
+    g.addNode(4)
+    check isThresholdGraph(g)
+    check not isThresholdGraph(pathGraph(4))
+    check not isThresholdGraph(cycleGraph(4))
+    var matching = newGraph[int]()
+    matching.addEdgesFrom([(0, 1), (2, 3)])
+    check not isThresholdGraph(matching)
+
+  test "coprime directed cycles break periodicity":
+    var g = newDiGraph[int]()
+    check not isAperiodic(g)
+    g.addEdgesFrom([(0, 1), (1, 2), (2, 0)])
+    check not isAperiodic(g)
+    g.addEdge(1, 0)
+    check isAperiodic(g)
+    g.addNode(3)
+    check not isAperiodic(g)
+
   test "is k-regular":
     var g = newGraph[int]()
     g.addEdgesFrom(@[(1, 2), (2, 3), (3, 1)])  # 2-regular
@@ -684,6 +744,45 @@ suite "Extended Bipartite (#132)":
 # ============================================================================
 
 suite "K-Shortest Paths (#133)":
+  test "weighted alternatives are simple, distinct and ordered even with a back edge":
+    var g = newDiGraph[int]()
+    g.addWeightedEdge(0, 1, 1)
+    g.addWeightedEdge(1, 2, 1)
+    g.addWeightedEdge(2, 3, 1)
+    g.addWeightedEdge(1, 3, 3)
+    g.addWeightedEdge(0, 2, 5)
+    g.addWeightedEdge(2, 1, 1)
+    let expected = @[@[0, 1, 2, 3], @[0, 1, 3], @[0, 2, 3], @[0, 2, 1, 3]]
+    check shortestSimplePaths(g, 0, 3, k = 2) == expected[0 .. 1]
+    check shortestSimplePaths(g, 0, 3) == expected
+    check shortestSimplePaths(g, 3, 0).len == 0
+    check shortestSimplePaths(g, 2, 2) == @[@[2]]
+
+  test "weighted path queries distinguish missing endpoints, isolates and zero-length paths":
+    proc checkEndpoints(g: Graph[int] | DiGraph[int]) =
+      for (s, t) in [(0, 99), (99, 0)]:
+        expect NodeNotFound:
+          discard dijkstraPath(g, s, t)
+        expect NodeNotFound:
+          discard dijkstraPathLength(g, s, t)
+        expect NodeNotFound:
+          discard bellmanFordPath(g, s, t)
+      expect NimNetNoPath:
+        discard dijkstraPath(g, 0, 2)
+      expect NimNetNoPath:
+        discard dijkstraPathLength(g, 0, 2)
+      expect NimNetNoPath:
+        discard bellmanFordPath(g, 0, 2)
+      check shortestSimplePaths(g, 0, 2).len == 0
+      check dijkstraPath(g, 2, 2) == @[2]
+      check dijkstraPathLength(g, 2, 2) == 0.0
+      check bellmanFordPath(g, 2, 2) == @[2]
+    var g = newGraph[int]()
+    g.addEdge(0, 1)
+    g.addNode(2)
+    checkEndpoints(g)
+    checkEndpoints(g.toDirected())
+
   test "shortest simple paths":
     var g = newGraph[int]()
     g.addEdgesFrom(@[(1, 2), (2, 3), (1, 3)])
@@ -704,6 +803,15 @@ suite "K-Shortest Paths (#133)":
 # ============================================================================
 
 suite "Approximation (#134)":
+  test "sampled clustering is exact when all local coefficients agree":
+    check approxAverageClusteringCoefficient(completeGraph(8), trials = 3, seed = 42) == 1.0
+    check approxAverageClusteringCoefficient(cycleGraph(8), seed = 42) == 0.0
+    check approxAverageClusteringCoefficient(pathGraph(2), seed = 42) == 0.0
+    check approxAverageClusteringCoefficient(newGraph[int]()) == 0.0
+    for trials in [0, -1]:
+      expect ValueError:
+        discard approxAverageClusteringCoefficient(pathGraph(3), trials = trials)
+
   test "approx node connectivity":
     var g = newGraph[int]()
     g.addEdgesFrom(@[(1, 2), (1, 3), (2, 4), (3, 4)])

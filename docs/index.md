@@ -58,7 +58,10 @@ in the browser. You can edit the graph, play and pause, move one step forward
 or back, and follow the state on the pseudocode. It runs entirely on the client and does not
 need Nim.
 
-## Research-driven update
+## New in NimNet 2.0.0
+
+Upgrading from 1.x? Review the [migration notes]({{ site.baseurl }}/getting-started#upgrading-from-1x)
+for changed defaults and exceptions.
 
 The [algorithm catalog]({{ site.baseurl }}/algorithms) lists the new and
 replaced algorithms, with their time bounds and timings before and after the

@@ -611,6 +611,37 @@ suite "Leiden algorithm":
 # ---------------------------------------------------------------------------
 
 suite "Infomap and the map equation":
+  test "directed partition scores reject missing, repeated and foreign nodes":
+    var g = newDiGraph[int]()
+    g.addEdge(0, 1)
+    for partition in [@[toHashSet([0])],
+                      @[toHashSet([0, 1]), toHashSet([0])],
+                      @[toHashSet([0, 1, 2])]]:
+      expect ValueError:
+        discard mapEquation(g, partition)
+      expect ValueError:
+        discard leidenQuality(g, partition)
+    let oneModule = @[toHashSet([0, 1])]
+    let padded = @[initHashSet[int](), toHashSet([0, 1])]
+    check mapEquation(g, padded) == mapEquation(g, oneModule)
+    check leidenQuality(g, padded) == leidenQuality(g, oneModule)
+
+  test "directed networks without arcs encode only recorded teleportation":
+    var g = newDiGraph[int]()
+    let empty = newSeq[HashSet[int]]()
+    check mapEquation(g, empty) == 0.0
+    g.addNodesFrom([0, 1, 2, 3])
+    let partition = @[toHashSet([0, 1, 2, 3])]
+    check mapEquation(g, partition) == 0.0
+    check abs(mapEquation(g, partition, recordedTeleportation = true) - 2.0) < 1e-12
+    check leidenQuality(g, partition) == 0.0
+    for weight in [Inf, NaN, -1.0]:
+      g.addWeightedEdge(0, 1, weight)
+      expect ValueError:
+        discard mapEquation(g, partition)
+      expect ValueError:
+        discard leidenQuality(g, partition)
+
   test "one module codes the stationary distribution":
     for gs in 1 .. 6:
       var g = randomGraph(30, 0.15, 40 + gs, weighted = true)

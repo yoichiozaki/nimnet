@@ -23,28 +23,24 @@ A comprehensive network science library for [Nim](https://nim-lang.org/), inspir
 - **Builder DSL**: Fluent graph construction with method chaining and `buildGraph` template
 - **Built-in datasets**: Dolphins social network, Florentine families, les misérables
 
-Version **1.1.0** includes exact cardinality matching, Hopcroft-Karp, sparse random graphs,
-undirected sparse all-pairs paths, directed loaders, PageRank probability
-conservation and meaningful Louvain resolution. The
-[improvement backlog](docs/backlog.md) records the implementation and acceptance evidence.
-
-The unreleased research-driven update adds 10 algorithm modules and replaces
+Version **2.0.0** adds 10 algorithm modules and replaces
 many algorithms with exact or faster ones: linear-time planarity, VF2++, exact
 blossom matching, real Leiden, push-relabel max-flow, BMSSP and more. See the
 [algorithm catalog](https://yoichiozaki.github.io/nimnet/algorithms) and the
 [interactive algorithm visualizer](https://yoichiozaki.github.io/nimnet/visualizer/).
+If upgrading from 1.x, review the [changes to defaults and exceptions](docs/getting-started.md#upgrading-from-1x).
 
 ## Installation
 
 ```bash
-nimble install "https://github.com/yoichiozaki/nimnet@1.1.0"
+nimble install "https://github.com/yoichiozaki/nimnet@2.0.0"
 ```
 
 NimNet is not yet listed in the official Nimble package index. Install directly
 from its GitHub repository, or add the repository URL to your `.nimble` file:
 
 ```nim
-requires "https://github.com/yoichiozaki/nimnet >= 1.1.0"
+requires "https://github.com/yoichiozaki/nimnet >= 2.0.0"
 ```
 
 ## Quick Start

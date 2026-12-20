@@ -3,6 +3,7 @@
 import std/[tables, sets, deques, random, algorithm, heapqueue]
 import ../types
 import ../graph
+from ./clustering import clusteringCoefficient
 
 # =============================================================================
 # Approximate Node Connectivity (#134)
@@ -388,7 +389,10 @@ proc approxMaxClique*[N](g: Graph[N]): HashSet[N] =
 # =============================================================================
 
 proc approxAverageClusteringCoefficient*[N](g: Graph[N], trials: int = 1000, seed: int = 0): float =
-  ## Approximate average clustering coefficient by sampling nodes.
+  ## Sample up to ``trials`` nodes with replacement, capped at the graph order.
+  ## Return zero for an empty graph. ``trials`` must be positive.
+  if trials <= 0:
+    raise newException(ValueError, "trials must be positive")
   let n = g.numberOfNodes()
   if n == 0: return 0.0
   var rng = if seed != 0: initRand(seed) else: initRand()
@@ -397,16 +401,7 @@ proc approxAverageClusteringCoefficient*[N](g: Graph[N], trials: int = 1000, see
   let sampleSize = min(trials, n)
   for _ in 0 ..< sampleSize:
     let node = nodes[rng.rand(n - 1)]
-    let nbrs = g.neighborSeq(node)
-    if nbrs.len < 2:
-      continue
-    var triangles = 0
-    for i in 0 ..< nbrs.len:
-      for j in i + 1 ..< nbrs.len:
-        if g.hasEdge(nbrs[i], nbrs[j]):
-          triangles.inc
-    let pairs = nbrs.len * (nbrs.len - 1) div 2
-    totalCC += float(triangles) / float(pairs)
+    totalCC += clusteringCoefficient(g, node)
   result = totalCC / float(sampleSize)
 
 # =============================================================================

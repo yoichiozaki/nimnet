@@ -1,4 +1,4 @@
-## Tour of the research-driven algorithms added in the unreleased update.
+## Tour of the research-driven algorithms added in NimNet 2.0.0.
 ##
 ## Run with:
 ##   nim c -r --threads:on -p:src examples/research_algorithms.nim
